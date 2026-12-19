@@ -11,7 +11,7 @@ PM4="$ROOT/cpp/pm4-a740"
 OBJS=""
 for f in ib_writer emitter sysmem_3d gmem_a740 ubwc_a740 descriptors_a740; do
   xcrun --sdk iphoneos clang++ -std=c++20 -O2 -arch arm64 -miphoneos-version-min="$IOS_MIN" \
-    -isysroot "$SDK" -I"$ROOT/schema/include" -I"$PM4/include" -I"$PM4/third_party/mesa-registers/include" -I"$PM4/third_party/mesa-registers" \
+    -isysroot "$SDK" -I"$ROOT/schema/include" -I"$PM4/include" -I"$PM4/third_party/mesa-registers/generated" -I"$PM4/third_party/mesa-registers" \
     -c "$PM4/src/$f.cpp" -o "$OUT/$f.o"
   OBJS="$OBJS $OUT/$f.o"
 done
