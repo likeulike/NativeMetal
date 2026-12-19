@@ -406,6 +406,8 @@ NmAirStatus nm_air_compiler_create(uint32_t chip_id, NmAirCompiler **out_compile
             if (ctx->ir3_nosalu) ctx->ir3_nosalu->has_predication = false;
             if (ctx->ir3_nosalu_safe) ctx->ir3_nosalu_safe->has_predication = false;
         }
+    }
+    if (ctx->ir3->gen >= 6) {
         // NativeMetal compiles VS and FS independently at MTLFunction time without
         // Turnip's link-time safe_constlen recompile fallback. Mesa defaults both
         // max_const_geom and max_const_frag to 512, allowing greedy preamble/UBO
@@ -604,7 +606,7 @@ const char *nm_air_compiler_revision(void) {
         // Keep default revision tag compact (< 180 bytes) so air_cache files stay well under limits.
         // v116: widen runtime FP16 frcp/fdiv and producer arithmetic chains to FP32 on gen < 8 (FTZ)
         // and clamp dynamic Tier-2 bindless handles to reserved null slot 0.
-        std::string tag = "air-to-nir-v117-tpcap" + std::to_string(fstpcap) +
+        std::string tag = "air-to-nir-v117-a630const-tpcap" + std::to_string(fstpcap) +
                           "-w128r" + std::to_string(w128_cap) + "mw" + std::to_string(w128_minw) +
                           "w4i" + std::to_string(w128_w4i);
         if (no_w8occ) tag += "-now8occ";
