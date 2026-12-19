@@ -321,17 +321,16 @@ NmEmitStatus IbWriter::open_segment(bool is_continuation) {
     if (limits_.emit_ib1_preamble) {
         const uint32_t mode0 = 0u;
         NmEmitStatus st = emit_pkt7(CP_SET_MODE, &mode0, 1);
-        if (st != NM_EMIT_OK) {
-            return st;
-        }
-        const uint32_t both_threads = CP_THREAD_CONTROL_0_THREAD(CP_SET_THREAD_BOTH);
-        st = emit_pkt7(CP_THREAD_CONTROL, &both_threads, 1);
-        if (st != NM_EMIT_OK) {
-            return st;
-        }
-        st = ensure_a740_3d_static_init();
-        if (st != NM_EMIT_OK) {
-            return st;
+        if (st != NM_EMIT_OK) return st;
+        if (is_a630()) {
+            st = ensure_a630_3d_static_init();
+            if (st != NM_EMIT_OK) return st;
+        } else {
+            const uint32_t both_threads = CP_THREAD_CONTROL_0_THREAD(CP_SET_THREAD_BOTH);
+            st = emit_pkt7(CP_THREAD_CONTROL, &both_threads, 1);
+            if (st != NM_EMIT_OK) return st;
+            st = ensure_a740_3d_static_init();
+            if (st != NM_EMIT_OK) return st;
         }
     }
 
@@ -363,18 +362,21 @@ NmEmitStatus IbWriter::open_segment(bool is_continuation) {
                         st = add_bo_ref(compute_state_.bindless_tokens[s]);
                         if (st != NM_EMIT_OK) return st;
                     }
-                    const auto bl_desc = __SP_CS_BINDLESS_BASE_DESCRIPTOR<A7XX>(
-                        s, {
-                               .desc_size = BINDLESS_DESCRIPTOR_64B,
-                               .qword = compute_state_.bindless_va[s],
-                           });
-                    st = emit_reg64(bl_desc, 0);
+                    if (is_a630()) {
+                        st = emit_reg64(__SP_CS_BINDLESS_BASE_DESCRIPTOR<A6XX>(
+                            s, {.desc_size = BINDLESS_DESCRIPTOR_64B, .qword = compute_state_.bindless_va[s]}), 0);
+                    } else {
+                        st = emit_reg64(__SP_CS_BINDLESS_BASE_DESCRIPTOR<A7XX>(
+                            s, {.desc_size = BINDLESS_DESCRIPTOR_64B, .qword = compute_state_.bindless_va[s]}), 0);
+                    }
                     if (st != NM_EMIT_OK) return st;
                     restored_any_bl = true;
                 }
             }
             if (restored_any_bl) {
-                st = emit_reg32(SP_UPDATE_CNTL(A7XX, .cs_bindless = 0xFFu));
+                st = is_a630()
+                    ? emit_reg32(SP_UPDATE_CNTL(A6XX, .cs_bindless = 0x1Fu))
+                    : emit_reg32(SP_UPDATE_CNTL(A7XX, .cs_bindless = 0xFFu));
                 if (st != NM_EMIT_OK) return st;
             }
         }
@@ -982,11 +984,114 @@ bool IbWriter::fast_sync_enabled() {
     return !fast_sync_disabled();
 }
 
+NmEmitStatus IbWriter::emit_a630_event_write(enum vgt_event_type ev) {
+    const uint32_t w0 = CP_EVENT_WRITE_0_EVENT(ev);
+    return emit_pkt7(CP_EVENT_WRITE, &w0, 1);
+}
+
+NmEmitStatus IbWriter::emit_a630_barrier(bool flush_writes, bool invalidate_reads, bool clean_ccu) {
+    struct ScopedBarrierEmit {
+        bool &flag;
+        explicit ScopedBarrierEmit(bool &f) : flag(f) { flag = true; }
+        ~ScopedBarrierEmit() { flag = false; }
+    } scoped_guard(in_barrier_emit_);
+    NmEmitStatus st = NM_EMIT_OK;
+    if (flush_writes || clean_ccu) {
+        st = emit_a630_event_write(CACHE_FLUSH_AND_INV_EVENT);
+        if (st != NM_EMIT_OK) return st;
+        barrier_ccu_flushed_ = true;
+        barrier_uche_invalidated_ = true;
+    }
+    if (invalidate_reads) {
+        st = emit_a630_event_write(PC_CCU_INVALIDATE_COLOR);
+        if (st != NM_EMIT_OK) return st;
+        st = emit_a630_event_write(PC_CCU_INVALIDATE_DEPTH);
+        if (st != NM_EMIT_OK) return st;
+        st = emit_a630_event_write(CACHE_INVALIDATE);
+        if (st != NM_EMIT_OK) return st;
+        barrier_color_ccu_invalidated_ = true;
+        barrier_depth_ccu_invalidated_ = true;
+        barrier_ccu_invalidated_ = true;
+        barrier_uche_invalidated_ = true;
+    }
+    st = emit_pkt7(CP_WAIT_MEM_WRITES, nullptr, 0);
+    if (st != NM_EMIT_OK) return st;
+    st = emit_pkt7(CP_WAIT_FOR_IDLE, nullptr, 0);
+    if (st != NM_EMIT_OK) return st;
+    dirty_domains_ = 0u;
+    ccu_color_multi_mrt_or_layered_ = false;
+    seg_had_cp_reg_to_mem_ = false;
+    seg_had_lrz_flush_ = false;
+    barrier_cche_invalidated_ = true;
+    barrier_wfi_done_ = true;
+    return NM_EMIT_OK;
+}
+
+NmEmitStatus IbWriter::ensure_a630_3d_static_init() {
+    BarrierOriginScope origin(*this, NmBarrierOrigin::SegInit);
+    if (hw_3d_init_emitted_ || !limits_.emit_ib1_preamble) return NM_EMIT_OK;
+    if (!segment_open_ || batch_.segments.empty()) return NM_EMIT_ERR_INVALID_ARGUMENT;
+    NmEmitStatus st = emit_a630_event_write(PC_CCU_INVALIDATE_COLOR);
+    if (st != NM_EMIT_OK) return st;
+    st = emit_a630_event_write(PC_CCU_INVALIDATE_DEPTH);
+    if (st != NM_EMIT_OK) return st;
+    st = emit_a630_event_write(LRZ_CACHE_FLUSH);
+    if (st != NM_EMIT_OK) return st;
+    st = emit_a630_event_write(CACHE_INVALIDATE);
+    if (st != NM_EMIT_OK) return st;
+    st = emit_pkt7(CP_WAIT_FOR_IDLE, nullptr, 0);
+    if (st != NM_EMIT_OK) return st;
+    dirty_domains_ = 0u;
+    ccu_color_multi_mrt_or_layered_ = false;
+    seg_had_cp_reg_to_mem_ = false;
+    seg_had_lrz_flush_ = false;
+    barrier_color_ccu_invalidated_ = true;
+    barrier_depth_ccu_invalidated_ = true;
+    barrier_ccu_invalidated_ = true;
+    barrier_uche_invalidated_ = true;
+    barrier_wfi_done_ = true;
+    if (present_only_) { hw_3d_init_emitted_ = true; return NM_EMIT_OK; }
+    st = emit_reg32(SP_UPDATE_CNTL(
+        A6XX, .vs_state = true, .hs_state = true, .ds_state = true, .gs_state = true,
+        .fs_state = true, .cs_state = true, .cs_uav = true, .gfx_uav = true,
+        .cs_shared_const = true, .gfx_shared_const = true));
+    if (st != NM_EMIT_OK) return st;
+    st = emit_pkt7(CP_WAIT_FOR_IDLE, nullptr, 0);
+    if (st != NM_EMIT_OK) return st;
+    const auto ccu_cntl = RB_CCU_CNTL(A6XX,
+        .depth_cache_size = CCU_CACHE_SIZE_FULL, .depth_offset = 0u,
+        .color_cache_size = CCU_CACHE_SIZE_FULL, .color_offset = 0x000E0000u);
+    const auto sp_mode = A6XX_SP_MODE_CNTL(.constant_demotion_enable = true, .isammode = ISAMMODE_GL);
+    const auto tpl_mode = TPL1_MODE_CNTL(A6XX,
+        .isammode = ISAMMODE_GL, .texcoordroundmode = COORD_TRUNCATE, .arraycoordroundmode = COORD_TRUNCATE);
+    const auto cl_cntl = GRAS_CL_CNTL(A6XX, .zero_gb_scale_z = true);
+    st = emit_reg32(ccu_cntl);
+    if (st != NM_EMIT_OK) return st;
+    st = emit_reg32(sp_mode);
+    if (st != NM_EMIT_OK) return st;
+    st = emit_reg32(tpl_mode);
+    if (st != NM_EMIT_OK) return st;
+    st = emit_reg32(cl_cntl);
+    if (st != NM_EMIT_OK) return st;
+    const uint32_t marker_bypass = static_cast<uint32_t>(RM6_DIRECT_RENDER);
+    st = emit_pkt7(CP_SET_MARKER, &marker_bypass, 1);
+    if (st != NM_EMIT_OK) return st;
+    const uint32_t vis_override = 1u;
+    st = emit_pkt7(CP_SET_VISIBILITY_OVERRIDE, &vis_override, 1);
+    if (st != NM_EMIT_OK) return st;
+    st = emit_pkt7(CP_WAIT_FOR_IDLE, nullptr, 0);
+    if (st != NM_EMIT_OK) return st;
+    ccu_cntl_emitted_ = true;
+    hw_3d_init_emitted_ = true;
+    return NM_EMIT_OK;
+}
+
 NmEmitStatus IbWriter::emit_a740_barrier(bool flush_writes, bool invalidate_reads, bool clean_ccu) {
     return emit_a740_barrier_ex(flush_writes, invalidate_reads, clean_ccu, 0u, 0u, 0u);
 }
 
 NmEmitStatus IbWriter::emit_a740_uche_coherent_barrier() {
+    if (is_a630()) return emit_a630_barrier(false, false, false);
     if (fast_sync_disabled()) {
         return emit_a740_barrier(true, true, true);
     }
@@ -1084,6 +1189,7 @@ NmEmitStatus IbWriter::emit_a740_cp_blit_post_sync() {
 }
 
 NmEmitStatus IbWriter::emit_a740_sysmem_pre_color_clear_sync() {
+    if (is_a630()) return emit_a630_barrier(true, true, true);
     // Because Fast Path B (COLOR_OUTPUT -> COLOR_OUTPUT) can leave dirty 3D CCU Color lines
     // resident across consecutive SYSMEM passes, clean & invalidate CCU Color before an A2D
     // CP_BLIT color clear whenever NM_DIRTY_CCU_COLOR is set so prior 3D CCU lines can never
@@ -1144,6 +1250,7 @@ NmEmitStatus IbWriter::emit_a740_sysmem_pre_color_clear_sync() {
 }
 
 NmEmitStatus IbWriter::emit_a740_sysmem_pre_ds_clear_sync() {
+    if (is_a630()) return emit_a630_barrier(true, true, true);
     // A2D clears write depth/stencil through CCU color, not CCU depth. If a preceding
     // SYSMEM 3D pass left dirty lines in CCU depth, clean & invalidate CCU depth first so
     // they cannot later evict and clobber the freshly cleared depth tiles.
@@ -1198,6 +1305,7 @@ NmEmitStatus IbWriter::emit_a740_sysmem_pre_ds_clear_sync() {
 }
 
 NmEmitStatus IbWriter::emit_a740_sysmem_clear_sync(bool color_cleared, bool ds_cleared) {
+    if (is_a630()) { (void)color_cleared; (void)ds_cleared; return emit_a630_barrier(true, true, true); }
     static const bool sDisableFastClearSync = []() {
         const char *e = getenv("NATIVE_METAL_DISABLE_FAST_CLEAR_SYNC");
         return e && e[0] != '\0' && e[0] != '0';
@@ -1421,6 +1529,7 @@ NmEmitStatus IbWriter::emit_a750_post_generic_clear_sync() {
 NmEmitStatus IbWriter::emit_a740_barrier_ex(bool flush_writes, bool invalidate_reads, bool clean_ccu,
                                             uint32_t src_stages, uint32_t dst_stages,
                                             uint32_t resource_hints) {
+    if (is_a630()) { (void)src_stages; (void)dst_stages; (void)resource_hints; return emit_a630_barrier(flush_writes, invalidate_reads, clean_ccu); }
     const bool fast_sync = !fast_sync_disabled();
     const uint64_t b_idx = g_fs_barriers.fetch_add(1u, std::memory_order_relaxed) + 1u;
     if (log_fast_sync_enabled()) {
@@ -1984,6 +2093,7 @@ NmEmitStatus IbWriter::emit_a740_barrier_ex(bool flush_writes, bool invalidate_r
 }
 
 NmEmitStatus IbWriter::emit_a740_fb_fetch_barrier() {
+    if (is_a630()) return emit_a630_barrier(true, true, true);
     BarrierOriginScope origin(*this, NmBarrierOrigin::FbFetch);
     // SYSMEM RB-color -> TPL1 framebuffer-fetch barrier (Mesa tu_cmd_buffer.cc:374-418, 10283-10310):
     // Unified A740+A750 slim 1-WFI path when FastSync is enabled:
@@ -2118,6 +2228,7 @@ NmEmitStatus IbWriter::emit_a740_fb_fetch_barrier() {
 }
 
 NmEmitStatus IbWriter::emit_a740_safe_uche_invalidate() {
+    if (is_a630()) return emit_a630_event_write(CACHE_INVALIDATE);
     struct ScopedBarrierEmit {
         bool &flag;
         explicit ScopedBarrierEmit(bool &f) : flag(f) { flag = true; }
@@ -2149,6 +2260,7 @@ NmEmitStatus IbWriter::emit_a740_safe_uche_invalidate() {
 }
 
 NmEmitStatus IbWriter::emit_a740_gmem_fb_fetch_barrier() {
+    if (is_a630()) return emit_a630_barrier(true, true, true);
     // OPT-NM1: On-chip GMEM RB -> TPL1/UCHE framebuffer-fetch coherency barrier
     // (Mesa tu_cmd_buffer.cc:5908-5960, 6182-6215): RB writes GMEM directly through CCU in GMEM
     // mode, so TPL1 reading TILE6_2 @ GMEM_BASE needs only CCU_RESOLVE_CLEAN + WFI + UCHE
@@ -2236,6 +2348,7 @@ NmEmitStatus IbWriter::emit_a740_gmem_fb_fetch_barrier() {
 }
 
 NmEmitStatus IbWriter::emit_a740_submit_end_sync() {
+    if (is_a630()) return emit_a630_barrier(true, false, true);
     BarrierOriginScope origin(*this, NmBarrierOrigin::SegInit);
     // Pairs with UniXNU NativeAdrenoRing::emitFramedFence (CCU_INVALIDATE_DEPTH +
     // CCU_INVALIDATE_COLOR + BV CACHE_CLEAN + BR WAIT_TS + BR CACHE_CLEAN(0x31)+IRQ):
@@ -2314,6 +2427,7 @@ NmEmitStatus IbWriter::emit_a740_submit_end_sync() {
 }
 
 NmEmitStatus IbWriter::ensure_a740_3d_static_init() {
+    if (is_a630()) return ensure_a630_3d_static_init();
     BarrierOriginScope origin(*this, NmBarrierOrigin::SegInit);
     if (hw_3d_init_emitted_ || !limits_.emit_ib1_preamble) {
         return NM_EMIT_OK;
@@ -2744,17 +2858,12 @@ NmEmitStatus IbWriter::emit_compute_pipeline_state(const PersistentComputeState 
         .constant_demotion_enable = true,
         .isammode = ISAMMODE_GL,
     );
-    const auto sp_update = SP_UPDATE_CNTL(
-        A7XX,
-        .cs_state = true,
-        .cs_uav = true,
-    );
-    const auto cs_const_cfg = SP_CS_CONST_CONFIG(
-        A7XX,
-        .constlen = state.constlen_vec4s,
-        .enabled = true,
-        .read_imm_shared_consts = true,
-    );
+    const auto sp_update = is_a630()
+        ? SP_UPDATE_CNTL(A6XX, .cs_state = true, .cs_uav = true)
+        : SP_UPDATE_CNTL(A7XX, .cs_state = true, .cs_uav = true);
+    const auto cs_const_cfg = is_a630()
+        ? SP_CS_CONST_CONFIG(A6XX, .constlen = state.constlen_vec4s, .enabled = true)
+        : SP_CS_CONST_CONFIG(A7XX, .constlen = state.constlen_vec4s, .enabled = true, .read_imm_shared_consts = true);
     const auto cs_config = A6XX_SP_CS_CONFIG(
         .bindless_tex = state.bindless_tex,
         .bindless_samp = state.bindless_samp,
@@ -2799,14 +2908,15 @@ NmEmitStatus IbWriter::emit_compute_pipeline_state(const PersistentComputeState 
         .shared_size = state.shared_size_blocks,
         .constantrammode = ram_mode,
     );
-    const auto cs_wge = SP_CS_WGE_CNTL(
-        A7XX,
-        .linearlocalidregid = state.linear_local_id_regid,
-        .threadsize = ts,
-        .workgrouprastorderzfirsten = state.wg_rast_z_first,
-        .wgtilewidth = state.wg_tile_width > 0 ? state.wg_tile_width : 4u,
-        .wgtileheight = state.wg_tile_height > 0 ? state.wg_tile_height : 4u,
-    );
+    const auto cs_wge = is_a630()
+        ? SP_CS_WGE_CNTL(A6XX, .linearlocalidregid = state.linear_local_id_regid, .threadsize = ts,
+            .workgrouprastorderzfirsten = state.wg_rast_z_first,
+            .wgtilewidth = state.wg_tile_width > 0 ? state.wg_tile_width : 4u,
+            .wgtileheight = state.wg_tile_height > 0 ? state.wg_tile_height : 4u)
+        : SP_CS_WGE_CNTL(A7XX, .linearlocalidregid = state.linear_local_id_regid, .threadsize = ts,
+            .workgrouprastorderzfirsten = state.wg_rast_z_first,
+            .wgtilewidth = state.wg_tile_width > 0 ? state.wg_tile_width : 4u,
+            .wgtileheight = state.wg_tile_height > 0 ? state.wg_tile_height : 4u);
     // #237.5 (Mesa tu_shader.cc:2227-2230): SP_CS_WIE_CNTL_0 targets shared GPRs (r48..r55 = 0xC0..0xDF)
     // or disabled sentinel r63.x (0xFC) — NEVER c[] driver-param offsets (e.g. 0x00/0x08), which would
     // overwrite LOCALIDREGID (r0.x) and r2.x on real Adreno 740 silicon!
@@ -2824,22 +2934,14 @@ NmEmitStatus IbWriter::emit_compute_pipeline_state(const PersistentComputeState 
         .wgoffsetconstid = state.wgoffset_constid,
         .localidregid = state.local_id_regid,
     );
-    const auto cs_wie_1 = SP_CS_WIE_CNTL_1(
-        A7XX,
-        .linearlocalidregid = state.linear_local_id_regid,
-        .threadsize = ts,
-        .workitemrastorder = state.workitem_rast_tiled
-            ? WORKITEMRASTORDER_TILED
-            : WORKITEMRASTORDER_LINEAR,
-    );
-    // Mesa tu_shader.cc:2225,2238 & golden 07_api_boundary__pid2909__sub5.txt:2997 (A-P0.4):
-    // always emit SP_PS_WAVE_CNTL = THREAD64 and SP_CS_HYSTERESIS(A7XX, 0) alongside compute pipeline state.
-    const auto cs_hysteresis = SP_CS_HYSTERESIS(A7XX, .dword = 0);
-    const auto ps_wave_cs = SP_PS_WAVE_CNTL(
-        A7XX,
-        .threadsize = THREAD64,
-        .varyings = false,
-    );
+    const auto rast_order = state.workitem_rast_tiled ? WORKITEMRASTORDER_TILED : WORKITEMRASTORDER_LINEAR;
+    const auto cs_wie_1 = is_a630()
+        ? SP_CS_WIE_CNTL_1(A6XX, .linearlocalidregid = state.linear_local_id_regid, .threadsize = ts, .workitemrastorder = rast_order)
+        : SP_CS_WIE_CNTL_1(A7XX, .linearlocalidregid = state.linear_local_id_regid, .threadsize = ts, .workitemrastorder = rast_order);
+    const auto cs_hysteresis = is_a630() ? SP_CS_HYSTERESIS(A6XX, .dword = 0) : SP_CS_HYSTERESIS(A7XX, .dword = 0);
+    const auto ps_wave_cs = is_a630()
+        ? SP_PS_WAVE_CNTL(A6XX, .threadsize = THREAD64, .varyings = false)
+        : SP_PS_WAVE_CNTL(A7XX, .threadsize = THREAD64, .varyings = false);
 
     const std::pair<uint32_t, uint32_t> bunch[20] = {
         {sp_mode.reg, static_cast<uint32_t>(sp_mode.value)},
@@ -2856,7 +2958,7 @@ NmEmitStatus IbWriter::emit_compute_pipeline_state(const PersistentComputeState 
         {cs_pvt_base.reg + 1, static_cast<uint32_t>((cs_pvt_base.value >> 32) & 0xFFFFFFFFu)},
         {cs_pvt_size.reg, static_cast<uint32_t>(cs_pvt_size.value)},
         {cs_pvt_stack.reg, static_cast<uint32_t>(cs_pvt_stack.value)},
-        {cs_vgs.reg, static_cast<uint32_t>(cs_vgs.value)},
+        {is_a630() ? cs_cntl_1.reg : cs_vgs.reg, is_a630() ? static_cast<uint32_t>(cs_cntl_1.value) : static_cast<uint32_t>(cs_vgs.value)},
         {cs_cntl_1.reg, static_cast<uint32_t>(cs_cntl_1.value)},
         {cs_wge.reg, static_cast<uint32_t>(cs_wge.value)},
         {cs_wie_0.reg, static_cast<uint32_t>(cs_wie_0.value)},
@@ -2895,22 +2997,19 @@ NmEmitStatus IbWriter::sync_compute_threadsize(bool thread128, uint32_t wg_tile_
         .earlypreamble = compute_state_.early_preamble,
         .mergedregs = true,
     );
-    const auto cs_wge = SP_CS_WGE_CNTL(
-        A7XX,
-        .linearlocalidregid = compute_state_.linear_local_id_regid,
-        .threadsize = ts,
-        .workgrouprastorderzfirsten = compute_state_.wg_rast_z_first,
-        .wgtilewidth = compute_state_.wg_tile_width > 0 ? compute_state_.wg_tile_width : 4u,
-        .wgtileheight = compute_state_.wg_tile_height > 0 ? compute_state_.wg_tile_height : 4u,
-    );
-    const auto cs_wie_1 = SP_CS_WIE_CNTL_1(
-        A7XX,
-        .linearlocalidregid = compute_state_.linear_local_id_regid,
-        .threadsize = ts,
-        .workitemrastorder = compute_state_.workitem_rast_tiled
-            ? WORKITEMRASTORDER_TILED
-            : WORKITEMRASTORDER_LINEAR,
-    );
+    const auto cs_wge = is_a630()
+        ? SP_CS_WGE_CNTL(A6XX, .linearlocalidregid = compute_state_.linear_local_id_regid, .threadsize = ts,
+            .workgrouprastorderzfirsten = compute_state_.wg_rast_z_first,
+            .wgtilewidth = compute_state_.wg_tile_width > 0 ? compute_state_.wg_tile_width : 4u,
+            .wgtileheight = compute_state_.wg_tile_height > 0 ? compute_state_.wg_tile_height : 4u)
+        : SP_CS_WGE_CNTL(A7XX, .linearlocalidregid = compute_state_.linear_local_id_regid, .threadsize = ts,
+            .workgrouprastorderzfirsten = compute_state_.wg_rast_z_first,
+            .wgtilewidth = compute_state_.wg_tile_width > 0 ? compute_state_.wg_tile_width : 4u,
+            .wgtileheight = compute_state_.wg_tile_height > 0 ? compute_state_.wg_tile_height : 4u);
+    const auto rast_order = compute_state_.workitem_rast_tiled ? WORKITEMRASTORDER_TILED : WORKITEMRASTORDER_LINEAR;
+    const auto cs_wie_1 = is_a630()
+        ? SP_CS_WIE_CNTL_1(A6XX, .linearlocalidregid = compute_state_.linear_local_id_regid, .threadsize = ts, .workitemrastorder = rast_order)
+        : SP_CS_WIE_CNTL_1(A7XX, .linearlocalidregid = compute_state_.linear_local_id_regid, .threadsize = ts, .workitemrastorder = rast_order);
     const std::pair<uint32_t, uint32_t> bunch[3] = {
         {cs_cntl_0.reg, static_cast<uint32_t>(cs_cntl_0.value)},
         {cs_wge.reg, static_cast<uint32_t>(cs_wge.value)},

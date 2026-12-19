@@ -409,6 +409,21 @@ public:
                 break;
         }
         if (__builtin_expect(!in_barrier_emit_, 1)) {
+            if (is_a630()) {
+                if (opcode == CP_THREAD_CONTROL || opcode == CP_BV_BR_COUNT_OPS ||
+                    opcode == CP_WAIT_TIMESTAMP || opcode == CP_CCHE_INVALIDATE) {
+                    return NM_EMIT_ERR_INVALID_ARGUMENT;
+                }
+                if (opcode == CP_EVENT_WRITE && payload != nullptr && count >= 1u) {
+                    const uint32_t w0 = payload[0];
+                    const uint32_t ev = w0 & 0xFFu;
+                    if ((w0 & 0x000FFF00u) != 0u || ev == CACHE_FLUSH7 ||
+                        ev == CACHE_INVALIDATE7 || ev == CCU_CLEAN_COLOR ||
+                        ev == CCU_CLEAN_DEPTH) {
+                        return NM_EMIT_ERR_INVALID_ARGUMENT;
+                    }
+                }
+            }
             switch (opcode) {
                 case CP_NOP:
                 case CP_SET_MODE:
@@ -657,6 +672,11 @@ public:
     void invalidate_sysmem_fast_chain() { sysmem_fast_chain_ = false; }
     [[nodiscard]] uint32_t chip_id() const { return limits_.chip_id; }
     [[nodiscard]] bool is_a750() const { return limits_.chip_id == NM_ADRENO750_CHIP_ID; }
+    [[nodiscard]] bool is_a630() const { return limits_.chip_id == NM_ADRENO630_CHIP_ID; }
+    [[nodiscard]] bool is_a6xx() const { return is_a630(); }
+    NmEmitStatus emit_a630_event_write(enum vgt_event_type ev);
+    NmEmitStatus emit_a630_barrier(bool flush_writes, bool invalidate_reads, bool clean_ccu);
+    NmEmitStatus ensure_a630_3d_static_init();
     [[nodiscard]] bool concurrent_bin_active() const { return concurrent_bin_active_; }
     // Adreno 750 Concurrent Binning BV->BR on-chip synchronization barrier (Mesa tu_cmd_buffer.cc:518-558):
     // stalls BV until BR has completed all preceding work/cache cleans before BV reads BR-produced buffers.
@@ -679,13 +699,16 @@ public:
 private:
     static constexpr uint32_t kPostBarrierReserveDwordsA740 = 24;
     static constexpr uint32_t kPostBarrierReserveDwordsA750 = 32;
+    static constexpr uint32_t kPostBarrierReserveDwordsA630 = 24;
     uint32_t post_barrier_reserve_dwords() const {
         if (!limits_.emit_ib1_preamble) return 0u;
+        if (is_a630()) return kPostBarrierReserveDwordsA630;
         return is_a750() ? kPostBarrierReserveDwordsA750 : kPostBarrierReserveDwordsA740;
     }
     static constexpr uint32_t kIb2AlignDwords = 16; // 64-byte alignment between IB1 & IB2 blocks
     static constexpr uint32_t kIb1PreambleDwordsA740 = 338;
     static constexpr uint32_t kIb1PreambleDwordsA750 = 420;
+    static constexpr uint32_t kIb1PreambleDwordsA630 = 80;
     [[nodiscard]] static uint64_t ib2_padded_dwords(uint64_t count) {
         return count == 0ULL ? 0ULL : ((count + (kIb2AlignDwords - 1ULL)) & ~uint64_t(kIb2AlignDwords - 1ULL));
     }
@@ -695,6 +718,7 @@ private:
     }
     [[nodiscard]] uint32_t ib1_preamble_dwords() const {
         if (present_only_) return 15;
+        if (is_a630()) return kIb1PreambleDwordsA630;
         return is_a750() ? kIb1PreambleDwordsA750 : kIb1PreambleDwordsA740;
     }
     NmEmitStatus ensure_budget_slow(uint32_t worst_case_dwords, uint32_t new_bo_refs,

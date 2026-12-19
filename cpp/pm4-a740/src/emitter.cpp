@@ -7988,15 +7988,18 @@ static NmEmitStatus emit_command_batch_opts(const uint8_t *batch_bytes, size_t b
                 }
 
                 if (bindless_va != 0) {
-                    const auto bl_desc = __SP_CS_BINDLESS_BASE_DESCRIPTOR<A7XX>(
-                        0, {
-                               .desc_size = BINDLESS_DESCRIPTOR_64B,
-                               .qword = bindless_va,
-                           });
-                    st = writer.emit_reg64(bl_desc, 0);
+                    if (writer.is_a630()) {
+                        st = writer.emit_reg64(__SP_CS_BINDLESS_BASE_DESCRIPTOR<A6XX>(
+                            0, {.desc_size = BINDLESS_DESCRIPTOR_64B, .qword = bindless_va}), 0);
+                    } else {
+                        st = writer.emit_reg64(__SP_CS_BINDLESS_BASE_DESCRIPTOR<A7XX>(
+                            0, {.desc_size = BINDLESS_DESCRIPTOR_64B, .qword = bindless_va}), 0);
+                    }
                     if (st != NM_EMIT_OK) return st;
 
-                    const auto upd = SP_UPDATE_CNTL(A7XX, .cs_bindless = 0xFFu);
+                    const auto upd = writer.is_a630()
+                        ? SP_UPDATE_CNTL(A6XX, .cs_bindless = 0x1Fu)
+                        : SP_UPDATE_CNTL(A7XX, .cs_bindless = 0xFFu);
                     st = writer.emit_reg32(upd);
                     if (st != NM_EMIT_OK) return st;
                     writer.set_compute_bindless(0u, bindless_va, find_token_for_va(ci, bindless_va));
@@ -8012,7 +8015,7 @@ static NmEmitStatus emit_command_batch_opts(const uint8_t *batch_bytes, size_t b
                     .write_dst = EV_DST_RAM,
                 );
                 const uint32_t dbg_label_w0 = static_cast<uint32_t>(ev_dbg_label.value);
-                if (cs_instrlen_wa) {
+                if (cs_instrlen_wa && !writer.is_a630()) {
                     st = writer.emit_reg32(A6XX_SP_PS_INSTR_SIZE(
                         .sp_ps_instr_size = writer.compute_state().instrlen));
                     if (st != NM_EMIT_OK) return st;
@@ -8065,14 +8068,10 @@ static NmEmitStatus emit_command_batch_opts(const uint8_t *batch_bytes, size_t b
                 st = writer.emit_pkt7(CP_SET_MARKER, &marker, 1);
                 if (st != NM_EMIT_OK) return st;
 
-                // SP_CS_NDRANGE_0..6 (A7XX: 0xa9d4..0xa9da)
-                const auto nd0 = SP_CS_NDRANGE_0(
-                    A7XX,
-                    .kerneldim = 3,
-                    .localsizex = lx - 1,
-                    .localsizey = ly - 1,
-                    .localsizez = lz - 1,
-                );
+                // SP_CS_NDRANGE_0..6 (A6XX: 0xb990..0xb996, A7XX: 0xa9d4..0xa9da)
+                const auto nd0 = writer.is_a630()
+                    ? SP_CS_NDRANGE_0(A6XX, .kerneldim = 3, .localsizex = lx - 1, .localsizey = ly - 1, .localsizez = lz - 1)
+                    : SP_CS_NDRANGE_0(A7XX, .kerneldim = 3, .localsizex = lx - 1, .localsizey = ly - 1, .localsizez = lz - 1);
                 const uint32_t ndrange[7] = {
                     static_cast<uint32_t>(nd0.value),
                     static_cast<uint32_t>(gsx), // GLOBALSIZE_X
@@ -8085,14 +8084,15 @@ static NmEmitStatus emit_command_batch_opts(const uint8_t *batch_bytes, size_t b
                 st = writer.emit_pkt4(nd0.reg, ndrange, 7);
                 if (st != NM_EMIT_OK) return st;
 
-                // SP_CS_NDRANGE_7 (A7XX: 0xa9df): last workgroup size for unaligned dispatchThreads.
-                const auto nd7 = SP_CS_NDRANGE_7(
-                    A7XX,
-                    .localsizex = llx - 1,
-                    .localsizey = lly - 1,
-                    .localsizez = llz - 1,
-                );
-                st = writer.emit_reg32(nd7);
+                if (writer.is_a630()) {
+                    const auto kgx = SP_CS_KERNEL_GROUP_X(A6XX, .dword = 1u);
+                    const uint32_t kgrp[3] = {1u, 1u, 1u};
+                    st = writer.emit_pkt4(kgx.reg, kgrp, 3);
+                } else {
+                    const auto nd7 = SP_CS_NDRANGE_7(
+                        A7XX, .localsizex = llx - 1, .localsizey = lly - 1, .localsizez = llz - 1);
+                    st = writer.emit_reg32(nd7);
+                }
                 if (st != NM_EMIT_OK) return st;
 
                 const uint32_t my_cs_idx = batch_cs_dispatch_idx++;
@@ -8133,7 +8133,7 @@ static NmEmitStatus emit_command_batch_opts(const uint8_t *batch_bytes, size_t b
                 if (cs_cmd_touches_ubwc(ci)) {
                     writer.mark_dirty(IbWriter::NM_DIRTY_IMAGE_WRITE);
                 }
-                if (cs_instrlen_wa) {
+                if (cs_instrlen_wa && !writer.is_a630()) {
                     st = writer.emit_pkt7(CP_EVENT_WRITE7, &dbg_label_w0, 1);
                     if (st != NM_EMIT_OK) return st;
                 }
@@ -8420,7 +8420,7 @@ static NmEmitStatus emit_command_batch_opts(const uint8_t *batch_bytes, size_t b
                 if (cs_cmd_touches_ubwc(ci)) {
                     writer.mark_dirty(IbWriter::NM_DIRTY_IMAGE_WRITE);
                 }
-                if (cs_instrlen_wa) {
+                if (cs_instrlen_wa && !writer.is_a630()) {
                     st = writer.emit_pkt7(CP_EVENT_WRITE7, &dbg_label_w0, 1);
                     if (st != NM_EMIT_OK) return st;
                 }
