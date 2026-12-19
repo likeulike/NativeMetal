@@ -11,7 +11,7 @@ PM4="$ROOT/cpp/pm4-a740"
 OBJS=""
 for f in ib_writer emitter sysmem_3d gmem_a740 ubwc_a740 descriptors_a740; do
   xcrun --sdk iphoneos clang++ -std=c++20 -O2 -arch arm64 -miphoneos-version-min="$IOS_MIN" \
-    -isysroot "$SDK" -I"$ROOT/schema/include" -I"$PM4/include" -I"$PM4/third_party/mesa-registers" \
+    -isysroot "$SDK" -I"$ROOT/schema/include" -I"$PM4/include" -I"$PM4/third_party/mesa-registers/include" -I"$PM4/third_party/mesa-registers" \
     -c "$PM4/src/$f.cpp" -o "$OUT/$f.o"
   OBJS="$OBJS $OUT/$f.o"
 done
@@ -21,6 +21,6 @@ xcrun --sdk iphoneos clang -std=c11 -O2 -arch arm64 -miphoneos-version-min="$IOS
 xcrun --sdk iphoneos clang++ -arch arm64 -miphoneos-version-min="$IOS_MIN" -isysroot "$SDK" \
   "$OUT/nm_a630_smoke.o" $OBJS \
   "$ROOT/target/aarch64-apple-ios/release/libnative_metal_v2_ffi.a" \
-  -framework IOKit -framework CoreFoundation -o "$OUT/nm-a630-smoke"
+  -framework IOKit -framework CoreFoundation -Wl,-undefined,dynamic_lookup -o "$OUT/nm-a630-smoke"
 codesign --force --sign - --pagesize 4096 --identifier org.unixnu.nma630smoke "$OUT/nm-a630-smoke"
 echo "built $OUT/nm-a630-smoke (arm64-apple-ios$IOS_MIN)"
