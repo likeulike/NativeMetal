@@ -10244,9 +10244,10 @@ fn batch_commit_impl(
             #[cfg(all(any(target_os = "macos", target_os = "ios"), not(test), not(feature = "host-mock")))]
             {
                 static LRZ_DISABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-                let lrz_disabled = *LRZ_DISABLED.get_or_init(|| {
-                    matches!(std::env::var("NATIVE_METAL_DISABLE_LRZ").as_deref(), Ok(v) if !v.is_empty() && v != "0")
-                });
+                let lrz_disabled = d.chip_id == native_metal_schema::ADRENO630_CHIP_ID
+                    || *LRZ_DISABLED.get_or_init(|| {
+                        matches!(std::env::var("NATIVE_METAL_DISABLE_LRZ").as_deref(), Ok(v) if !v.is_empty() && v != "0")
+                    });
                 if !lrz_disabled {
                     // Only allocate the 2 MiB wired LRZ scratch BO when a batch actually contains
                     // a depth pass (2D desktop/UI clients with color-only passes pay 0 bytes!).
@@ -10945,8 +10946,11 @@ fn batch_commit_impl(
                 max_relocs_per_ib: DESKTOP_MAX_RELOCS_PER_IB,
                 max_segments: DESKTOP_MAX_SEGMENTS,
                 chip_id: d.chip_id,
-                flags: (if enable_ib2 { NM_PM4_EMIT_FLAG_GMEM_IB2 } else { 0 })
-                    | NM_PM4_EMIT_FLAG_NO_RELOC_TABLES,
+                flags: (if enable_ib2 && d.chip_id != native_metal_schema::ADRENO630_CHIP_ID {
+                    NM_PM4_EMIT_FLAG_GMEM_IB2
+                } else {
+                    0
+                }) | NM_PM4_EMIT_FLAG_NO_RELOC_TABLES,
                 lrz_scratch_va,
                 lrz_scratch_bytes,
                 reserved_lrz: 0,
@@ -20168,4 +20172,54 @@ fn nm_prof_ctrs_on() -> bool {
 fn nm_prof_ctrs_geom() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| matches!(std::env::var("NATIVE_METAL_PROFILE_CTRS").as_deref(), Ok("3")))
+
+}
+
+#[cfg(test)]
+mod a630_tests {
+    use super::*;
+    #[test]
+    fn a630_e2e_ffi_sysmem_gen6_pm4() {
+        let tr = backend_xnu_adreno::transport::MockXnuTransport::new_a630();
+        let dev = device_create_with_backend(XnuAdrenoBackend::new(tr, 1).unwrap());
+        assert!(!dev.is_null());
+        let mut info = NmV2DeviceInfo::default();
+        assert_eq!(nm_v2_device_get_info(dev, &mut info), NM_V2_OK);
+        assert_eq!(info.chip_id, native_metal_schema::ADRENO630_CHIP_ID);
+        assert_eq!(info.gmem_bytes, native_metal_schema::ADRENO630_GMEM_BYTES);
+        let mut rt = NmV2ResourceInfo::default();
+        assert_eq!(nm_v2_resource_alloc(dev, ResourceKind::Texture2D as u16, 128*128*4, 4096, PixelFormat::Bgra8Unorm as u16, 128, 128, 128*4, 0, &mut rt), NM_V2_OK);
+        let mut batch: *mut NmV2CommandBatch = core::ptr::null_mut();
+        assert_eq!(nm_v2_batch_create(dev, &mut batch), NM_V2_OK);
+        let mut rp = NmV2RenderPassDesc::default();
+        rp.render_width = 128; rp.render_height = 128; rp.sample_count = 1; rp.color_count = 1;
+        rp.colors[0].token_id = rt.token_id; rp.colors[0].token_generation = rt.token_generation;
+        rp.colors[0].token_kind = rt.token_kind; rp.colors[0].token_flags = rt.token_flags;
+        rp.colors[0].load_action = 2; rp.colors[0].store_action = 1;
+                assert_eq!(nm_v2_batch_begin_render_pass(batch, &rp), NM_V2_OK);
+        assert_eq!(nm_v2_batch_end_render_pass(batch), NM_V2_OK);
+        let mut fence = 0u64;
+        assert_eq!(nm_v2_batch_commit(dev, batch, &mut fence), NM_V2_OK);
+        assert_eq!(nm_v2_wait_fence(dev, fence, 1_000_000), NM_V2_OK);
+        let mut tel = NmV2TelemetrySnapshot::default();
+        assert_eq!(nm_v2_device_get_telemetry(dev, &mut tel), NM_V2_OK);
+        assert_eq!(tel.gmem_pass_count, 0);
+        assert!(tel.sysmem_pass_count >= 1);
+        assert_eq!(tel.ubwc_alloc_count, 0);
+        let words = unsafe { &*dev }.inner.lock().unwrap().backend.transport().last_submitted_ib_dwords();
+        assert!(!words.is_empty());
+        let mut i = 0;
+        while i < words.len() {
+            let h = words[i];
+            match h >> 28 {
+                7 => { let op = (h >> 16) & 0x7F; assert!(!matches!(op, 0x46|0x42|0x65|0x4B), "Gen7 op 0x{:02x}", op); i += 1 + (h & 0x7FFF) as usize; }
+                4 => { i += 1 + (h & 0x7F) as usize; }
+                _ => panic!("bad hdr 0x{:08x}", h),
+            }
+        }
+        println!("PASS A630 E2E FFI: {} dwords, 0 Gen7 opcodes, sysmem={}", words.len(), tel.sysmem_pass_count);
+        nm_v2_batch_destroy(batch);
+        assert_eq!(nm_v2_resource_destroy(dev, rt.token_id, rt.token_generation, rt.token_kind, rt.token_flags), NM_V2_OK);
+        nm_v2_device_destroy(dev);
+    }
 }

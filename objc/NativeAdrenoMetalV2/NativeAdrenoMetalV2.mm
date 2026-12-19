@@ -16606,7 +16606,7 @@ static inline uint16_t nm_v2_heap_color_layout_for_desc(MTLTextureDescriptor *de
         const char *e = getenv("NATIVE_METAL_DISABLE_HEAP_CS_ONLY_UBWC");
         return (e && e[0] != '\0' && e[0] != '0') ? YES : NO;
     }();
-    if (sDisableHeapTiled || is3D || sampleCount != 1) {
+    if (sDisableHeapTiled || chipId == NM_ADRENO630_CHIP_ID || is3D || sampleCount != 1) {
         return NM_LAYOUT_LINEAR;
     }
     const MTLTextureUsage usage = desc.usage;
@@ -38367,6 +38367,7 @@ static void nm_v2_log_nil_tex(const char *method, const char *reason,
     NmA740Ubwc4Layout ubwc{};
     const BOOL ubwcEligible =
         !sDisableUbwc &&
+        (chipId != NM_ADRENO630_CHIP_ID) &&
         (is2dOrMsaa || isDepthArrayUbwc || is3dUbwc) &&
         mips == 1 && (layers == 1 || isDepthArrayUbwc || is3dUbwc) &&
         desc.width >= NM_A740_UBWC_MIN_WIDTH &&
@@ -38610,7 +38611,7 @@ static void nm_v2_log_nil_tex(const char *method, const char *reason,
             nm_v2_small_cs_tile63_enabled(chipId) &&
             desc.width <= 512 && desc.height <= 512;
         NmA740Ubwc4MipLayout ubwcMip{};
-        if (nm_v2_multimip_ubwc_enabled() && !sDisableUbwc &&
+        if (nm_v2_multimip_ubwc_enabled() && !sDisableUbwc && (chipId != NM_ADRENO630_CHIP_ID) &&
             isRtOrStorage && !isSmallCsOnlyMip && (isPrivOrMem || isSharedRtUbwc) &&
             nm_v2_is_tiled63_color_tex_type(desc.textureType) &&
             desc.width >= NM_A740_UBWC_MIN_WIDTH && desc.height >= 16 &&

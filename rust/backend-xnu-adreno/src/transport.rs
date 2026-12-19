@@ -669,6 +669,7 @@ unsafe impl Send for MockKernelBo {}
 
 pub struct MockXnuTransport {
     pub params_flags: u32,
+    pub chip_id_override: Option<u32>,
     pub va_size_override: Option<u64>,
     pub fail_method: Option<u32>,
     pub fail_map_cpu_view: bool,
@@ -730,6 +731,7 @@ impl Default for MockXnuTransport {
         });
         Self {
             params_flags: params_flags::HOST_IMPORT | params_flags::OWNED_COHERENT,
+            chip_id_override: None,
             va_size_override: None,
             fail_method: None,
             fail_map_cpu_view: false,
@@ -829,17 +831,20 @@ impl XnuAdrenoTransport for MockXnuTransport {
                 Ok(b.len())
             }
             method::GET_DEVICE_INFO => {
+                use native_metal_schema as nms;
+                let cid = self.chip_id_override.unwrap_or(ADRENO740_CHIP_ID);
+                let a6 = cid == nms::ADRENO630_CHIP_ID;
                 let info = NativeAdrenoAbiDeviceInfo {
-                    chip_id: ADRENO740_CHIP_ID,
-                    gmem_bytes: ADRENO740_GMEM_BYTES,
-                    gmem_base: ADRENO740_GMEM_BASE,
+                    chip_id: cid,
+                    gmem_bytes: if a6 { nms::ADRENO630_GMEM_BYTES } else { ADRENO740_GMEM_BYTES },
+                    gmem_base: if a6 { nms::ADRENO630_GMEM_BASE } else { ADRENO740_GMEM_BASE },
                     uche_trap_base: ADRENO740_UCHE_TRAP_BASE,
                     va_start: ADRENO740_VA_START,
                     va_size: self.va_size_override.unwrap_or(ADRENO740_VA_SIZE),
-                    highest_bank_bit: ADRENO740_HIGHEST_BANK_BIT,
-                    ubwc_swizzle: ADRENO740_UBWC_SWIZZLE,
-                    macrotile_mode: ADRENO740_MACROTILE_MODE,
-                    ubwc_version: ADRENO740_UBWC_VERSION,
+                    highest_bank_bit: if a6 { nms::ADRENO630_HIGHEST_BANK_BIT } else { ADRENO740_HIGHEST_BANK_BIT },
+                    ubwc_swizzle: if a6 { nms::ADRENO630_UBWC_SWIZZLE } else { ADRENO740_UBWC_SWIZZLE },
+                    macrotile_mode: if a6 { nms::ADRENO630_MACROTILE_MODE } else { ADRENO740_MACROTILE_MODE },
+                    ubwc_version: if a6 { nms::ADRENO630_UBWC_VERSION } else { ADRENO740_UBWC_VERSION },
                     flags: device_flags::CLIENT_IOVA | device_flags::CACHED_COHERENT,
                     reserved: 0,
                 };
@@ -1096,13 +1101,16 @@ impl XnuAdrenoTransport for MockXnuTransport {
                                 "scoped SUBMIT counts out of range",
                             ));
                         }
+                        let mut sub_bufs = Vec::with_capacity(req.buffer_count as usize);
                         for i in 0..req.buffer_count as usize {
                             let sb = req.buffers[i];
                             if !self.bos.contains_key(&sb.handle) {
                                 return Err(XnuAdrenoError::InvalidBoHandle);
                             }
                             self.submitted_words_total += (sb.bytes / 4) as usize;
+                            sub_bufs.push(sb);
                         }
+                        self.last_submitted_buffers = sub_bufs;
                         for i in 0..import_count {
                             let sb = req.buffers[req.buffer_count as usize + i];
                             if sb.iova != 0 || (sb.bytes != 1 && sb.bytes != 3) {
@@ -1436,5 +1444,28 @@ impl XnuAdrenoTransport for MockXnuTransport {
         } else {
             None
         }
+    }
+}
+
+impl MockXnuTransport {
+    pub fn new_a630() -> Self {
+        let mut t = Self::default();
+        t.chip_id_override = Some(native_metal_schema::ADRENO630_CHIP_ID);
+        t
+    }
+    pub fn last_submitted_ib_dwords(&self) -> Vec<u32> {
+        let mut out = Vec::new();
+        for sb in &self.last_submitted_buffers {
+            if let Some(bo) = self.bos.get(&sb.handle) {
+                let st = sb.iova.saturating_sub(bo.iova.unwrap_or(sb.iova)) as usize;
+                let en = st.saturating_add(sb.bytes as usize).min(bo.backing.len());
+                if en > st {
+                    for c in bo.backing[st..en].chunks_exact(4) {
+                        out.push(u32::from_le_bytes([c[0], c[1], c[2], c[3]]));
+                    }
+                }
+            }
+        }
+        out
     }
 }

@@ -1167,6 +1167,11 @@ pub fn decide_render_mode_for_pass_mrt_checked_for_chip(
     allow_gmem_flag: bool,
     has_self_feedback: bool,
 ) -> RenderModeDecision {
+    if chip_id == ADRENO630_CHIP_ID {
+        return RenderModeDecision::Sysmem {
+            reason: "a630_sysmem_only_m2",
+        };
+    }
     if !allow_gmem_flag {
         return RenderModeDecision::Sysmem {
             reason: "gmem_disabled_by_batch_flag",
