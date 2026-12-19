@@ -6,25 +6,31 @@
 #include <string.h>
 #include "native_metal/resource_contract.h"
 #include "NativeMetalV2FFI.h"
-#ifdef __APPLE__
-#include <CoreFoundation/CoreFoundation.h>
-extern uint32_t IOServiceGetMatchingService(uint32_t mainPort, CFDictionaryRef matching);
-extern CFMutableDictionaryRef IOServiceMatching(const char *name);
-#endif
-static FILE *g_log = NULL;
+#include <dlfcn.h>
+static FILE *g_log1 = NULL, *g_log2 = NULL;
 static void slog(const char *fmt, ...) {
     va_list a; va_start(a, fmt); vprintf(fmt, a); va_end(a); fflush(stdout);
-    if (g_log) { va_start(a, fmt); vfprintf(g_log, fmt, a); va_end(a); fflush(g_log); fsync(fileno(g_log)); }
+    if (g_log1) { va_start(a, fmt); vfprintf(g_log1, fmt, a); va_end(a); fflush(g_log1); fsync(fileno(g_log1)); }
+    if (g_log2) { va_start(a, fmt); vfprintf(g_log2, fmt, a); va_end(a); fflush(g_log2); fsync(fileno(g_log2)); }
 }
+typedef void *(*MatchingFn)(const char *);
+typedef uint32_t (*GetServiceFn)(uint32_t, void *);
 int main(void) {
-    g_log = fopen("/private/var/ngpu/nm-a630-smoke.log", "w");
-    slog("[nm-a630-smoke] start pid=%d uid=%d\n", (int)getpid(), (int)getuid());
+    g_log1 = fopen("/private/var/ngpu/nm-a630-smoke.log", "w");
+    g_log2 = fopen("/private/var/tmp/nm-a630-smoke.log", "w");
+    slog("[nm-a630-smoke] start pid=%d uid=%d log1=%d log2=%d\n", (int)getpid(), (int)getuid(), g_log1 != NULL, g_log2 != NULL);
     uint32_t port = 0;
 #ifdef __APPLE__
-    const char *ns[] = {"AGXAccelerator", "IOAcceleratorES", "IOAccelerator", "NativeAdrenoGpu"};
-    for (int t = 0; t < 20 && !port; ++t) {
+    void *iokit = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW | RTLD_LOCAL);
+    if (!iokit) iokit = dlopen("/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit", RTLD_NOW | RTLD_LOCAL);
+    if (!iokit) { slog("[nm-a630-smoke] FAIL dlopen IOKit: %s\n", dlerror()); return 11; }
+    MatchingFn matching = (MatchingFn)dlsym(iokit, "IOServiceMatching");
+    GetServiceFn get_service = (GetServiceFn)dlsym(iokit, "IOServiceGetMatchingService");
+    if (!matching || !get_service) { slog("[nm-a630-smoke] FAIL dlsym\n"); return 12; }
+    const char *ns[] = {"IOAcceleratorES", "AGXAccelerator", "IOAccelerator", "NativeAdrenoGpu"};
+    for (int t = 0; t < 120 && !port; ++t) {
         for (size_t i = 0; i < 4; ++i) {
-            port = IOServiceGetMatchingService(0, IOServiceMatching(ns[i]));
+            port = get_service(0, matching(ns[i]));
             if (port) { slog("[nm-a630-smoke] match %s port=0x%x t=%d\n", ns[i], port, t); break; }
         }
         if (!port) usleep(500000);

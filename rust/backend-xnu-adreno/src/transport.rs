@@ -107,38 +107,55 @@ pub mod iokit {
     const KERN_SUCCESS: KernReturn = 0;
     const K_IO_MAP_ANYWHERE: u32 = 1;
 
-    #[link(name = "IOKit", kind = "framework")]
     unsafe extern "C" {
         fn mach_task_self() -> MachPort;
-        fn IOServiceOpen(
-            service: IoService,
-            owning_task: MachPort,
-            open_type: u32,
-            connect: *mut IoConnect,
-        ) -> KernReturn;
-        fn IOServiceClose(connect: IoConnect) -> KernReturn;
-        fn IOConnectCallStructMethod(
-            connection: IoConnect,
-            selector: u32,
-            input_struct: *const u8,
-            input_struct_cnt: usize,
-            output_struct: *mut u8,
-            output_struct_cnt: *mut usize,
-        ) -> KernReturn;
-        fn IOConnectMapMemory64(
-            connect: IoConnect,
-            memory_type: u32,
-            into_task: MachPort,
-            at_address: *mut MachVmAddress,
-            of_size: *mut MachVmSize,
-            options: u32,
-        ) -> KernReturn;
-        fn IOConnectUnmapMemory64(
-            connect: IoConnect,
-            memory_type: u32,
-            from_task: MachPort,
-            at_address: MachVmAddress,
-        ) -> KernReturn;
+        fn dlopen(path: *const core::ffi::c_char, mode: core::ffi::c_int) -> *mut core::ffi::c_void;
+        fn dlsym(h: *mut core::ffi::c_void, sym: *const core::ffi::c_char) -> *mut core::ffi::c_void;
+    }
+    type FnOpen = unsafe extern "C" fn(IoService, MachPort, u32, *mut IoConnect) -> KernReturn;
+    type FnClose = unsafe extern "C" fn(IoConnect) -> KernReturn;
+    type FnCall = unsafe extern "C" fn(IoConnect, u32, *const u8, usize, *mut u8, *mut usize) -> KernReturn;
+    type FnMap = unsafe extern "C" fn(IoConnect, u32, MachPort, *mut MachVmAddress, *mut MachVmSize, u32) -> KernReturn;
+    type FnUnmap = unsafe extern "C" fn(IoConnect, u32, MachPort, MachVmAddress) -> KernReturn;
+    struct IoKitFns { open: Option<FnOpen>, close: Option<FnClose>, call: Option<FnCall>, map: Option<FnMap>, unmap: Option<FnUnmap> }
+    unsafe impl Send for IoKitFns {}
+    unsafe impl Sync for IoKitFns {}
+    fn iokit_fns() -> &'static IoKitFns {
+        static FNS: std::sync::OnceLock<IoKitFns> = std::sync::OnceLock::new();
+        FNS.get_or_init(|| unsafe {
+            let mut h = dlopen(b"/System/Library/Frameworks/IOKit.framework/IOKit\0".as_ptr().cast(), 0x6);
+            if h.is_null() { h = dlopen(b"/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit\0".as_ptr().cast(), 0x6); }
+            if h.is_null() { return IoKitFns { open: None, close: None, call: None, map: None, unmap: None }; }
+            let get = |n: &[u8]| dlsym(h, n.as_ptr().cast());
+            let (p0, p1, p2, p3, p4) = (get(b"IOServiceOpen\0"), get(b"IOServiceClose\0"), get(b"IOConnectCallStructMethod\0"), get(b"IOConnectMapMemory64\0"), get(b"IOConnectUnmapMemory64\0"));
+            IoKitFns {
+                open: if p0.is_null() { None } else { Some(core::mem::transmute(p0)) },
+                close: if p1.is_null() { None } else { Some(core::mem::transmute(p1)) },
+                call: if p2.is_null() { None } else { Some(core::mem::transmute(p2)) },
+                map: if p3.is_null() { None } else { Some(core::mem::transmute(p3)) },
+                unmap: if p4.is_null() { None } else { Some(core::mem::transmute(p4)) },
+            }
+        })
+    }
+    #[allow(non_snake_case)]
+    unsafe fn IOServiceOpen(s: IoService, t: MachPort, ty: u32, c: *mut IoConnect) -> KernReturn {
+        match iokit_fns().open { Some(f) => unsafe { f(s, t, ty, c) }, None => -1 }
+    }
+    #[allow(non_snake_case)]
+    unsafe fn IOServiceClose(c: IoConnect) -> KernReturn {
+        match iokit_fns().close { Some(f) => unsafe { f(c) }, None => -1 }
+    }
+    #[allow(non_snake_case)]
+    unsafe fn IOConnectCallStructMethod(c: IoConnect, sel: u32, inp: *const u8, in_len: usize, out: *mut u8, out_len: *mut usize) -> KernReturn {
+        match iokit_fns().call { Some(f) => unsafe { f(c, sel, inp, in_len, out, out_len) }, None => -1 }
+    }
+    #[allow(non_snake_case)]
+    unsafe fn IOConnectMapMemory64(c: IoConnect, mt: u32, t: MachPort, a: *mut MachVmAddress, sz: *mut MachVmSize, opt: u32) -> KernReturn {
+        match iokit_fns().map { Some(f) => unsafe { f(c, mt, t, a, sz, opt) }, None => -1 }
+    }
+    #[allow(non_snake_case)]
+    unsafe fn IOConnectUnmapMemory64(c: IoConnect, mt: u32, t: MachPort, a: MachVmAddress) -> KernReturn {
+        match iokit_fns().unmap { Some(f) => unsafe { f(c, mt, t, a) }, None => -1 }
     }
 
     enum TransportChannel {
