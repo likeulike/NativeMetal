@@ -1686,13 +1686,21 @@ static BOOL nm_check_publish_marker(void) {
         return YES;
     }
     NSString *exePath = [NSString stringWithUTF8String:info.dli_fname];
-    // .../GPUBundles/NativeAdrenoMetal.bundle/Contents/MacOS/NativeAdrenoMetal
-    NSString *bundleDir = [[[exePath stringByDeletingLastPathComponent]
-        stringByDeletingLastPathComponent] stringByDeletingLastPathComponent];
-    NSString *gpuBundlesDir = [bundleDir stringByDeletingLastPathComponent];
-    NSString *marker = [gpuBundlesDir stringByAppendingPathComponent:@"NativeAdrenoMetal.publish"];
-    if (access(marker.fileSystemRepresentation, F_OK) == 0) {
-        return YES;
+    // Walk up to the enclosing `.bundle` directory so both shallow iOS bundles
+    // (`.../NativeAdrenoMetal.bundle/NativeAdrenoMetal`) and deep macOS bundles
+    // (`.../NativeAdrenoMetal.bundle/Contents/MacOS/NativeAdrenoMetal`) locate the
+    // sibling `NativeAdrenoMetal.publish` marker beside the bundle.
+    NSString *cur = [exePath stringByDeletingLastPathComponent];
+    for (int depth = 0; depth < 6 && cur.length > 1; ++depth) {
+        if ([[cur pathExtension] isEqualToString:@"bundle"]) {
+            NSString *gpuBundlesDir = [cur stringByDeletingLastPathComponent];
+            NSString *marker = [gpuBundlesDir stringByAppendingPathComponent:@"NativeAdrenoMetal.publish"];
+            if (access(marker.fileSystemRepresentation, F_OK) == 0) {
+                return YES;
+            }
+            break;
+        }
+        cur = [cur stringByDeletingLastPathComponent];
     }
     // Also honor explicit env override for standalone CLI harness testing on macOS.
     const char *env = getenv("NATIVE_ADRENO_METAL_FORCE_PUBLISH");
