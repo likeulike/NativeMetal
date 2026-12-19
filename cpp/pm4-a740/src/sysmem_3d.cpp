@@ -1401,9 +1401,11 @@ NmEmitStatus emit_sysmem_render_pass_begin_mrt(IbWriter &writer, const NmRenderP
         (writer.sysmem_mrt_dirty_mask() == 1u) &&
         writer.sysmem_fast_chain();
     if (use_fast_chain) {
+        const enum a6xx_single_prim_mode fc_rof_mode =
+            writer.is_a750() ? FLUSH_PER_OVERLAP_AND_OVERWRITE : FLUSH_PER_OVERLAP;
         const auto gras_sc_fc = GRAS_SC_CNTL(
             A7XX,
-            .single_prim_mode = raster_order_feedback ? FLUSH_PER_OVERLAP_AND_OVERWRITE : NO_FLUSH,
+            .single_prim_mode = raster_order_feedback ? fc_rof_mode : NO_FLUSH,
             .raster_mode = TYPE_TILED,
             .raster_direction = LR_TB,
             .sequenced_thread_distribution = DIST_SCREEN_COORD,
@@ -1522,9 +1524,13 @@ NmEmitStatus emit_sysmem_render_pass_begin_mrt(IbWriter &writer, const NmRenderP
     );
     const auto gras_render_init = GRAS_SU_RENDER_CNTL(A7XX, .fs_disable = false);
     const auto sp_render_init = SP_RENDER_CNTL(A7XX, .fs_disable = false);
+    // Mesa Turnip tu_pipeline.cc (a7xx has_coherent_ubwc_flag_caches): Adreno 740 uses
+    // FLUSH_PER_OVERLAP (0x3) for feedback loops rather than FLUSH_PER_OVERLAP_AND_OVERWRITE (0x1).
+    const auto fb_prim_mode =
+        writer.is_a750() ? FLUSH_PER_OVERLAP_AND_OVERWRITE : FLUSH_PER_OVERLAP;
     const auto gras_sc = GRAS_SC_CNTL(
         A7XX,
-        .single_prim_mode = raster_order_feedback ? FLUSH_PER_OVERLAP_AND_OVERWRITE : NO_FLUSH,
+        .single_prim_mode = raster_order_feedback ? fb_prim_mode : NO_FLUSH,
         .raster_mode = TYPE_TILED,
         .raster_direction = LR_TB,
         .sequenced_thread_distribution = DIST_SCREEN_COORD,
@@ -4754,9 +4760,14 @@ NmEmitStatus emit_graphics_bindless(IbWriter &writer, uint32_t slot, uint64_t bi
     if (slot >= 8 || bindless_va == 0 || (bindless_va & 0x3Fu) != 0) {
         return NM_EMIT_ERR_INVALID_ALIGNMENT;
     }
-    const auto bl = __SP_GFX_BINDLESS_BASE_DESCRIPTOR<A7XX>(
-        slot, {.desc_size = BINDLESS_DESCRIPTOR_64B, .qword = bindless_va});
-    NmEmitStatus st = writer.emit_reg64(bl, 0);
+    if (writer.is_a630() && slot >= 5u) {
+        return NM_EMIT_ERR_INVALID_ALIGNMENT;
+    }
+    NmEmitStatus st = writer.is_a630()
+        ? writer.emit_reg64(__SP_GFX_BINDLESS_BASE_DESCRIPTOR<A6XX>(
+              slot, {.desc_size = BINDLESS_DESCRIPTOR_64B, .qword = bindless_va}), 0)
+        : writer.emit_reg64(__SP_GFX_BINDLESS_BASE_DESCRIPTOR<A7XX>(
+              slot, {.desc_size = BINDLESS_DESCRIPTOR_64B, .qword = bindless_va}), 0);
     if (st != NM_EMIT_OK) return st;
     if (!emit_update_cntl) return NM_EMIT_OK;
     return emit_graphics_bindless_update(writer, static_cast<uint8_t>(1u << slot));
@@ -4767,19 +4778,27 @@ NmEmitStatus emit_graphics_bindless_update(IbWriter &writer, uint8_t slot_mask) 
         const char *e = std::getenv("NATIVE_METAL_BINDLESS_UPD_ALL");
         return e && e[0] != '\0' && e[0] != '0';
     }();
+    if (writer.is_a630()) {
+        const uint32_t eff_mask = (sBindlessUpdAll || slot_mask == 0u) ? 0x1Fu : static_cast<uint32_t>(slot_mask & 0x1Fu);
+        return writer.emit_reg32(SP_UPDATE_CNTL(A6XX, .gfx_bindless = eff_mask));
+    }
     const uint32_t eff_mask = (sBindlessUpdAll || slot_mask == 0u) ? 0xFFu : static_cast<uint32_t>(slot_mask);
     return writer.emit_reg32(SP_UPDATE_CNTL(A7XX, .gfx_bindless = eff_mask));
 }
 
 NmEmitStatus emit_compute_bindless(IbWriter &writer, uint32_t slot, uint64_t bindless_va) {
-    if (slot >= 8 || bindless_va == 0 || (bindless_va & 0x3Fu) != 0) {
+    if (slot >= (writer.is_a630() ? 5u : 8u) || bindless_va == 0 || (bindless_va & 0x3Fu) != 0) {
         return NM_EMIT_ERR_INVALID_ALIGNMENT;
     }
-    const auto bl = __SP_CS_BINDLESS_BASE_DESCRIPTOR<A7XX>(
-        slot, {.desc_size = BINDLESS_DESCRIPTOR_64B, .qword = bindless_va});
-    NmEmitStatus st = writer.emit_reg64(bl, 0);
+    NmEmitStatus st = writer.is_a630()
+        ? writer.emit_reg64(__SP_CS_BINDLESS_BASE_DESCRIPTOR<A6XX>(
+              slot, {.desc_size = BINDLESS_DESCRIPTOR_64B, .qword = bindless_va}), 0)
+        : writer.emit_reg64(__SP_CS_BINDLESS_BASE_DESCRIPTOR<A7XX>(
+              slot, {.desc_size = BINDLESS_DESCRIPTOR_64B, .qword = bindless_va}), 0);
     if (st != NM_EMIT_OK) return st;
-    return writer.emit_reg32(SP_UPDATE_CNTL(A7XX, .cs_bindless = 0xFFu));
+    return writer.is_a630()
+        ? writer.emit_reg32(SP_UPDATE_CNTL(A6XX, .cs_bindless = 0x1Fu))
+        : writer.emit_reg32(SP_UPDATE_CNTL(A7XX, .cs_bindless = 0xFFu));
 }
 
 NmEmitStatus emit_shader_ubo_state(IbWriter &writer, uint32_t stage, uint32_t ubo_idx,

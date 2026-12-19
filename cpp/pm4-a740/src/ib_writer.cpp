@@ -231,6 +231,8 @@ void IbWriter::reset_scratch(uint32_t chip_id, uint32_t max_dwords) {
     pass_has_ds_ = true;
     pass_has_uav_writes_ = true;
     compute_state_.valid = false;
+    std::memset(gfx_bindless_va_, 0, sizeof(gfx_bindless_va_));
+    std::memset(gfx_bindless_tokens_, 0, sizeof(gfx_bindless_tokens_));
     seg_bo_index_.reset();
     break_sds_coalesce();
 }
@@ -379,6 +381,28 @@ NmEmitStatus IbWriter::open_segment(bool is_continuation) {
                     : emit_reg32(SP_UPDATE_CNTL(A7XX, .cs_bindless = 0xFFu));
                 if (st != NM_EMIT_OK) return st;
             }
+        }
+        bool restored_gfx_bl = false;
+        const uint32_t max_gfx_bl = is_a630() ? 5u : 8u;
+        for (uint32_t s = 0; s < max_gfx_bl; ++s) {
+            if (gfx_bindless_va_[s] != 0ULL) {
+                if (gfx_bindless_tokens_[s].id != 0ULL) {
+                    st = add_bo_ref(gfx_bindless_tokens_[s]);
+                    if (st != NM_EMIT_OK) return st;
+                }
+                st = is_a630()
+                    ? emit_reg64(__SP_GFX_BINDLESS_BASE_DESCRIPTOR<A6XX>(s, {.desc_size = BINDLESS_DESCRIPTOR_64B, .qword = gfx_bindless_va_[s]}), 0)
+                    : emit_reg64(__SP_GFX_BINDLESS_BASE_DESCRIPTOR<A7XX>(s, {.desc_size = BINDLESS_DESCRIPTOR_64B, .qword = gfx_bindless_va_[s]}), 0);
+                if (st != NM_EMIT_OK) return st;
+                restored_gfx_bl = true;
+            }
+        }
+        if (restored_gfx_bl) {
+            batch_.segments.back().flags |= NM_IB_SEG_REQUIRES_STATE_RESTORE;
+            st = is_a630()
+                ? emit_reg32(SP_UPDATE_CNTL(A6XX, .gfx_bindless = 0x1Fu))
+                : emit_reg32(SP_UPDATE_CNTL(A7XX, .gfx_bindless = 0xFFu));
+            if (st != NM_EMIT_OK) return st;
         }
     }
     return NM_EMIT_OK;
@@ -831,6 +855,13 @@ void IbWriter::set_compute_bindless(uint32_t slot, uint64_t va, const NmResource
     if (slot < 8u) {
         compute_state_.bindless_va[slot] = va;
         compute_state_.bindless_tokens[slot] = token;
+    }
+}
+
+void IbWriter::set_graphics_bindless(uint32_t slot, uint64_t va, const NmResourceToken &token) {
+    if (slot < 8u) {
+        gfx_bindless_va_[slot] = va;
+        gfx_bindless_tokens_[slot] = token;
     }
 }
 
