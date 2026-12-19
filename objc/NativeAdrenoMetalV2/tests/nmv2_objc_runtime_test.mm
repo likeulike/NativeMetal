@@ -120,6 +120,18 @@ extern "C" BOOL nm_v2_host_test_emit_last_batch_pm4(id<MTLDevice> device,
                                                     uint32_t *outWords,
                                                     uint32_t maxWords,
                                                     uint32_t *outWordCount);
+extern "C" void nm_v2_host_test_tier2_heap_info(id<MTLDevice> device,
+                                                BOOL *outReady,
+                                                uint64_t *outTexVa,
+                                                uint64_t *outSmpVa,
+                                                const void **outTexCpu,
+                                                const void **outSmpCpu);
+extern "C" void nm_v2_host_test_tier2_set_next_slots(id<MTLDevice> device,
+                                                     uint32_t newTexNext,
+                                                     uint32_t newSmpNext,
+                                                     uint32_t *outPrevTexNext,
+                                                     uint32_t *outPrevSmpNext);
+extern "C" void nm_v2_host_test_texture_force_pack_fail(id<MTLTexture> tex);
 
 static bool nmv2_test_selected(const char *name) {
     const char *filter = getenv("NMV2_OBJC_TEST_FILTER");

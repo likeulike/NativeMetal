@@ -604,7 +604,7 @@ const char *nm_air_compiler_revision(void) {
         // Keep default revision tag compact (< 180 bytes) so air_cache files stay well under limits.
         // v116: widen runtime FP16 frcp/fdiv and producer arithmetic chains to FP32 on gen < 8 (FTZ)
         // and clamp dynamic Tier-2 bindless handles to reserved null slot 0.
-        std::string tag = "air-to-nir-v116-tpcap" + std::to_string(fstpcap) +
+        std::string tag = "air-to-nir-v117-tpcap" + std::to_string(fstpcap) +
                           "-w128r" + std::to_string(w128_cap) + "mw" + std::to_string(w128_minw) +
                           "w4i" + std::to_string(w128_w4i);
         if (no_w8occ) tag += "-now8occ";
@@ -665,6 +665,8 @@ const char *nm_air_compiler_revision(void) {
         if (early_preamble_disabled()) tag += "-noep";
         if (a740_early_preamble_enabled() && !early_preamble_disabled()) tag += "-a740ep";
         if (a740_preamble_consts_enabled() && !no_pre) tag += "-a740pre";
+        const char *gopt = std::getenv("NM_AIR_PREAMBLE_GLOBAL_OPT");
+        if (gopt && gopt[0] == '1' && gopt[1] == '\0') tag += "-ldgpre";
         const size_t pos = base.find("-a750r3");
         return (pos != std::string::npos) ? (tag + base.substr(pos)) : (tag + "-" + base);
     }();
