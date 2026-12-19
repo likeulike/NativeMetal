@@ -321,7 +321,17 @@ public:
         }();
         return sDisabled;
     }
+    static uint32_t remap_a630_reg_val(uint32_t reg, uint32_t *val_inout, bool *skip_out);
     inline NmEmitStatus emit_pkt4(uint32_t reg, const uint32_t *values, uint32_t count) {
+        uint32_t v0_storage = 0u;
+        if (is_a630() && count > 0u && values) {
+            bool skip0 = false;
+            v0_storage = values[0];
+            const uint32_t mapped = remap_a630_reg_val(reg, &v0_storage, &skip0);
+            if (skip0) return NM_EMIT_OK;
+            reg = mapped;
+            if (count == 1u) values = &v0_storage;
+        }
         // pm4_pkt4_hdr takes uint16_t reg offset; reject reg > 0xFFFFu instead of silently truncating.
         if (__builtin_expect(reg == 0 || reg > 0xFFFFu || count == 0 || count >= 0x7Fu || !values, 0)) {
             return NM_EMIT_ERR_INVALID_ARGUMENT;
@@ -334,6 +344,13 @@ public:
         return NM_EMIT_OK;
     }
     inline NmEmitStatus emit_reg32(struct fd_reg_pair reg) {
+        if (is_a630()) {
+            bool skip = false;
+            uint32_t v = static_cast<uint32_t>(reg.value & 0xFFFFFFFFu);
+            reg.reg = remap_a630_reg_val(reg.reg, &v, &skip);
+            if (skip) return NM_EMIT_OK;
+            reg.value = v;
+        }
         if (__builtin_expect(reg.reg == 0 || reg.reg > 0xFFFFu, 0)) {
             return NM_EMIT_ERR_INVALID_ARGUMENT;
         }
@@ -345,6 +362,11 @@ public:
         return NM_EMIT_OK;
     }
     inline NmEmitStatus emit_reg64(struct fd_reg_pair reg_lo, uint64_t value) {
+        if (is_a630()) {
+            bool skip = false;
+            reg_lo.reg = remap_a630_reg_val(reg_lo.reg, nullptr, &skip);
+            if (skip) return NM_EMIT_OK;
+        }
         if (__builtin_expect(reg_lo.reg == 0 || reg_lo.reg > 0xFFFFu, 0)) {
             return NM_EMIT_ERR_INVALID_ARGUMENT;
         }

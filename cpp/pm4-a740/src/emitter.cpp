@@ -8019,7 +8019,7 @@ static NmEmitStatus emit_command_batch_opts(const uint8_t *batch_bytes, size_t b
                     st = writer.emit_reg32(A6XX_SP_PS_INSTR_SIZE(
                         .sp_ps_instr_size = writer.compute_state().instrlen));
                     if (st != NM_EMIT_OK) return st;
-                    st = writer.emit_pkt7(CP_EVENT_WRITE7, &dbg_label_w0, 1);
+                    st = writer.is_a630() ? NM_EMIT_OK : writer.emit_pkt7(CP_EVENT_WRITE7, &dbg_label_w0, 1);
                     if (st != NM_EMIT_OK) return st;
                 }
 
@@ -8134,7 +8134,7 @@ static NmEmitStatus emit_command_batch_opts(const uint8_t *batch_bytes, size_t b
                     writer.mark_dirty(IbWriter::NM_DIRTY_IMAGE_WRITE);
                 }
                 if (cs_instrlen_wa && !writer.is_a630()) {
-                    st = writer.emit_pkt7(CP_EVENT_WRITE7, &dbg_label_w0, 1);
+                    st = writer.is_a630() ? NM_EMIT_OK : writer.emit_pkt7(CP_EVENT_WRITE7, &dbg_label_w0, 1);
                     if (st != NM_EMIT_OK) return st;
                 }
                 break;
@@ -8316,7 +8316,7 @@ static NmEmitStatus emit_command_batch_opts(const uint8_t *batch_bytes, size_t b
                     st = writer.emit_reg32(A6XX_SP_PS_INSTR_SIZE(
                         .sp_ps_instr_size = writer.compute_state().instrlen));
                     if (st != NM_EMIT_OK) return st;
-                    st = writer.emit_pkt7(CP_EVENT_WRITE7, &dbg_label_w0, 1);
+                    st = writer.is_a630() ? NM_EMIT_OK : writer.emit_pkt7(CP_EVENT_WRITE7, &dbg_label_w0, 1);
                     if (st != NM_EMIT_OK) return st;
                 }
 
@@ -8421,7 +8421,7 @@ static NmEmitStatus emit_command_batch_opts(const uint8_t *batch_bytes, size_t b
                     writer.mark_dirty(IbWriter::NM_DIRTY_IMAGE_WRITE);
                 }
                 if (cs_instrlen_wa && !writer.is_a630()) {
-                    st = writer.emit_pkt7(CP_EVENT_WRITE7, &dbg_label_w0, 1);
+                    st = writer.is_a630() ? NM_EMIT_OK : writer.emit_pkt7(CP_EVENT_WRITE7, &dbg_label_w0, 1);
                     if (st != NM_EMIT_OK) return st;
                 }
                 break;
@@ -8738,7 +8738,7 @@ static NmEmitStatus emit_command_batch_opts(const uint8_t *batch_bytes, size_t b
                         .write_dst = EV_DST_RAM,
                     );
                     const uint32_t inv_w0 = static_cast<uint32_t>(ev_inv.value);
-                    st = writer.emit_pkt7(CP_EVENT_WRITE7, &inv_w0, 1);
+                    st = writer.is_a630() ? writer.emit_a630_event_write(CACHE_INVALIDATE) : writer.emit_pkt7(CP_EVENT_WRITE7, &inv_w0, 1);
                     if (st != NM_EMIT_OK) return st;
                     st = writer.emit_pkt7(CP_WAIT_FOR_IDLE, nullptr, 0);
                     if (st != NM_EMIT_OK) return st;

@@ -1641,7 +1641,7 @@ NmEmitStatus emit_sysmem_render_pass_begin_mrt(IbWriter &writer, const NmRenderP
     const auto ev_lrz_q = CP_EVENT_WRITE7_0(
         .event = LRZ_Q_CACHE_INVALIDATE, .write_src = EV_WRITE_USER_32B, .write_dst = EV_DST_RAM);
     const uint32_t w_lrz_q = static_cast<uint32_t>(ev_lrz_q.value);
-    st = writer.emit_pkt7(CP_EVENT_WRITE7, &w_lrz_q, 1);
+    st = writer.is_a630() ? writer.emit_a630_event_write(LRZ_CACHE_FLUSH) : writer.emit_pkt7(CP_EVENT_WRITE7, &w_lrz_q, 1);
     if (st != NM_EMIT_OK) return st;
 
     // 2.5 Adreno 750 Hardware Generic Clear (Mesa tu_cmd_buffer.cc:7162 tu7_emit_subpass_clear,
@@ -4251,7 +4251,7 @@ NmEmitStatus emit_sysmem_lrz_clear_event_only(IbWriter &writer) {
     const auto ev_clr = CP_EVENT_WRITE7_0(
         .event = LRZ_CLEAR, .write_src = EV_WRITE_USER_32B, .write_dst = EV_DST_RAM);
     const uint32_t w_clr = static_cast<uint32_t>(ev_clr.value);
-    return writer.emit_pkt7(CP_EVENT_WRITE7, &w_clr, 1);
+    return writer.is_a630() ? writer.emit_a630_event_write(LRZ_CACHE_FLUSH) : writer.emit_pkt7(CP_EVENT_WRITE7, &w_clr, 1);
 }
 
 NmEmitStatus emit_sysmem_lrz_begin(IbWriter &writer, uint64_t lrz_scratch_va,
@@ -4352,7 +4352,7 @@ NmEmitStatus emit_sysmem_lrz_begin(IbWriter &writer, uint64_t lrz_scratch_va,
             const auto ev_clr = CP_EVENT_WRITE7_0(
                 .event = LRZ_CLEAR, .write_src = EV_WRITE_USER_32B, .write_dst = EV_DST_RAM);
             const uint32_t w_clr = static_cast<uint32_t>(ev_clr.value);
-            st = writer.emit_pkt7(CP_EVENT_WRITE7, &w_clr, 1);
+            st = writer.is_a630() ? writer.emit_a630_event_write(LRZ_CACHE_FLUSH) : writer.emit_pkt7(CP_EVENT_WRITE7, &w_clr, 1);
             if (st != NM_EMIT_OK) return st;
         }
     } else {
@@ -4640,7 +4640,7 @@ NmEmitStatus emit_sysmem_lrz_end(IbWriter &writer, NmSysmemLrzState &lrz) {
         const auto ev_flush = CP_EVENT_WRITE7_0(
             .event = LRZ_FLUSH_INVALIDATE, .write_src = EV_WRITE_USER_32B, .write_dst = EV_DST_RAM);
         const uint32_t w_flush = static_cast<uint32_t>(ev_flush.value);
-        st = writer.emit_pkt7(CP_EVENT_WRITE7, &w_flush, 1);
+        st = writer.is_a630() ? writer.emit_a630_event_write(LRZ_CACHE_FLUSH) : writer.emit_pkt7(CP_EVENT_WRITE7, &w_flush, 1);
         if (st != NM_EMIT_OK) return st;
         st = writer.emit_reg32(GRAS_LRZ_CNTL(A7XX, .enable = false));
         if (st != NM_EMIT_OK) return st;
@@ -4658,7 +4658,7 @@ NmEmitStatus emit_sysmem_lrz_end(IbWriter &writer, NmSysmemLrzState &lrz) {
     const auto ev_flush = CP_EVENT_WRITE7_0(
         .event = LRZ_FLUSH_INVALIDATE, .write_src = EV_WRITE_USER_32B, .write_dst = EV_DST_RAM);
     const uint32_t w_flush = static_cast<uint32_t>(ev_flush.value);
-    return writer.emit_pkt7(CP_EVENT_WRITE7, &w_flush, 1);
+    return writer.is_a630() ? writer.emit_a630_event_write(LRZ_CACHE_FLUSH) : writer.emit_pkt7(CP_EVENT_WRITE7, &w_flush, 1);
 }
 
 NmEmitStatus emit_graphics_constants(IbWriter &writer, uint32_t stage, uint32_t dst_off_vec4s,

@@ -836,6 +836,56 @@ void IbWriter::set_compute_bindless(uint32_t slot, uint64_t va, const NmResource
 
 // `emit_pkt7` and `emit_raw_words` are inlined in `ib_writer.hpp` so constant opcodes fold at compile time.
 
+uint32_t IbWriter::remap_a630_reg_val(uint32_t reg, uint32_t *val_inout, bool *skip_out) {
+    *skip_out = false;
+    switch (reg) {
+        case REG_A7XX_TPL1_A2D_BLT_CNTL: case REG_A7XX_TPL1_A2D_WINDOW_OFFSET:
+        case REG_A7XX_SP_CS_NDRANGE_7: case REG_A7XX_GRAS_SU_RENDER_CNTL:
+        case REG_A7XX_SP_RENDER_CNTL: case REG_A7XX_GRAS_LRZ_CB_CNTL:
+        case REG_A7XX_GRAS_LRZ_CNTL2: case REG_A7XX_GRAS_LRZ_DEPTH_BUFFER_INFO:
+        case REG_A7XX_GRAS_LRZ_DEPTH_CLEAR: case REG_A7XX_RB_BUFFER_CNTL:
+        case REG_A7XX_RB_CCU_CACHE_CNTL: case REG_A7XX_RB_CLEAR_TARGET:
+        case REG_A7XX_SP_DITHER_CNTL: case REG_A7XX_SP_PS_CNTL_1:
+        case REG_A7XX_SP_PS_OUTPUT_CONST_CNTL: case REG_A7XX_SP_PS_OUTPUT_CONST_MASK:
+        case REG_A7XX_SP_PS_VGS_CNTL: case REG_A7XX_SP_VS_VGS_CNTL:
+        case REG_A7XX_VPC_PC_CNTL: case REG_A7XX_VPC_RAST_STREAM_CNTL_V2:
+        case REG_A7XX_VPC_STEREO_RENDERING_CNTL:
+            *skip_out = true; return reg;
+        case REG_A7XX_SP_UPDATE_CNTL:
+            if (val_inout) {
+                const uint32_t v = *val_inout;
+                *val_inout = (v & 0x1FFu) | (((v >> 9u) & 0x1Fu) << 9u) | (((v >> 17u) & 0x1Fu) << 14u);
+            }
+            return REG_A6XX_SP_UPDATE_CNTL;
+        case REG_A7XX_TPL1_A2D_SRC_TEXTURE_PITCH:
+            if (val_inout) *val_inout &= 0x00FFFE00u;
+            return REG_A6XX_TPL1_A2D_SRC_TEXTURE_PITCH;
+        case REG_A7XX_SP_A2D_OUTPUT_INFO: return REG_A6XX_SP_A2D_OUTPUT_INFO;
+        case REG_A7XX_TPL1_A2D_SRC_TEXTURE_INFO: return REG_A6XX_TPL1_A2D_SRC_TEXTURE_INFO;
+        case REG_A7XX_TPL1_A2D_SRC_TEXTURE_SIZE: return REG_A6XX_TPL1_A2D_SRC_TEXTURE_SIZE;
+        case REG_A7XX_TPL1_A2D_SRC_TEXTURE_BASE: return REG_A6XX_TPL1_A2D_SRC_TEXTURE_BASE;
+        case REG_A7XX_TPL1_A2D_SRC_TEXTURE_BASE + 1: return REG_A6XX_TPL1_A2D_SRC_TEXTURE_BASE + 1;
+        case REG_A7XX_TPL1_A2D_SRC_TEXTURE_FLAG_BASE: return REG_A6XX_TPL1_A2D_SRC_TEXTURE_FLAG_BASE;
+        case REG_A7XX_TPL1_A2D_SRC_TEXTURE_FLAG_BASE + 1: return REG_A6XX_TPL1_A2D_SRC_TEXTURE_FLAG_BASE + 1;
+        case REG_A7XX_SP_CS_NDRANGE_0: return REG_A6XX_SP_CS_NDRANGE_0;
+        case REG_A7XX_PC_DGEN_RAST_CNTL: return REG_A6XX_PC_DGEN_RAST_CNTL;
+        case REG_A7XX_SP_VS_CONST_CONFIG: return REG_A6XX_SP_VS_CONST_CONFIG;
+        case REG_A7XX_SP_HS_CONST_CONFIG: return REG_A6XX_SP_HS_CONST_CONFIG;
+        case REG_A7XX_SP_DS_CONST_CONFIG: return REG_A6XX_SP_DS_CONST_CONFIG;
+        case REG_A7XX_SP_GS_CONST_CONFIG: return REG_A6XX_SP_GS_CONST_CONFIG;
+        case REG_A7XX_SP_PS_CONST_CONFIG: return REG_A6XX_SP_PS_CONST_CONFIG;
+        case REG_A7XX_SP_LB_PARAM_LIMIT: return REG_A6XX_SP_LB_PARAM_LIMIT;
+        case REG_A7XX_SP_PS_WAVE_CNTL: return REG_A6XX_SP_PS_WAVE_CNTL;
+        case REG_A7XX_SP_REG_PROG_ID_0: return REG_A6XX_SP_REG_PROG_ID_0;
+        case REG_A7XX_SP_REG_PROG_ID_1: return REG_A6XX_SP_REG_PROG_ID_1;
+        case REG_A7XX_SP_REG_PROG_ID_2: return REG_A6XX_SP_REG_PROG_ID_2;
+        case REG_A7XX_SP_REG_PROG_ID_3: return REG_A6XX_SP_REG_PROG_ID_3;
+        case REG_A7XX_SP_WINDOW_OFFSET: return REG_A6XX_SP_WINDOW_OFFSET;
+        case REG_A7XX_VPC_RAST_STREAM_CNTL: return REG_A6XX_VPC_RAST_STREAM_CNTL;
+        default: return reg;
+    }
+}
+
 NmEmitStatus IbWriter::emit_context_reg_bunch(const std::pair<uint32_t, uint32_t> *reg_vals, size_t count) {
     if (!reg_vals || count == 0 || count * 2 > 0x3FFFu) {
         return NM_EMIT_ERR_INVALID_ARGUMENT;
@@ -848,6 +898,36 @@ NmEmitStatus IbWriter::emit_context_reg_bunch(const std::pair<uint32_t, uint32_t
     if (segment_bo_dwords(static_cast<uint64_t>(seg.word_count) + total_dwords,
                           current_segment_ib2_dwords_) > limits_.max_dwords_per_ib) {
         return NM_EMIT_ERR_OUT_OF_CAPACITY;
+    }
+    if (is_a630()) {
+        std::vector<std::pair<uint32_t, uint32_t>> ctx_regs;
+        ctx_regs.reserve(count);
+        for (size_t i = 0; i < count; ++i) {
+            bool skip = false;
+            uint32_t val = reg_vals[i].second;
+            const uint32_t reg = remap_a630_reg_val(reg_vals[i].first, &val, &skip);
+            if (skip) continue;
+            if (reg < 0x8000u || reg >= 0xC000u || (reg & 0x0400u) != 0u) {
+                NmEmitStatus st = emit_pkt4(reg, &val, 1u);
+                if (st != NM_EMIT_OK) return st;
+            } else {
+                ctx_regs.emplace_back(reg, val);
+            }
+        }
+        if (ctx_regs.empty()) return NM_EMIT_OK;
+        const uint32_t td = 1u + static_cast<uint32_t>(ctx_regs.size() * 2u);
+        auto &seg_a6 = batch_.segments.back();
+        if (segment_bo_dwords(static_cast<uint64_t>(seg_a6.word_count) + td, current_segment_ib2_dwords_) > limits_.max_dwords_per_ib) {
+            return NM_EMIT_ERR_OUT_OF_CAPACITY;
+        }
+        break_sds_coalesce();
+        const size_t base = batch_.words.size();
+        batch_.words.resize(base + td);
+        uint32_t *dst = batch_.words.data() + base;
+        *dst++ = pm4_pkt7_hdr(static_cast<uint8_t>(CP_CONTEXT_REG_BUNCH), static_cast<uint16_t>(ctx_regs.size() * 2u));
+        for (const auto &kv : ctx_regs) { *dst++ = kv.first; *dst++ = kv.second; }
+        seg_a6.word_count += td;
+        return NM_EMIT_OK;
     }
     for (size_t i = 0; i < count; ++i) {
         const uint32_t reg = reg_vals[i].first;

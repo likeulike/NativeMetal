@@ -265,7 +265,7 @@ extern "C" {
 NmAirStatus nm_air_compiler_create(uint32_t chip_id, NmAirCompiler **out_compiler) {
     if (!out_compiler) return NM_AIR_ERR_INVALID_ARGUMENT;
     *out_compiler = nullptr;
-    if (chip_id != NM_AIR_CHIP_ADRENO_740 && chip_id != NM_AIR_CHIP_ADRENO_750) {
+    if (chip_id != NM_AIR_CHIP_ADRENO_630 && chip_id != NM_AIR_CHIP_ADRENO_740 && chip_id != NM_AIR_CHIP_ADRENO_750) {
         return NM_AIR_ERR_UNSUPPORTED_CHIP;
     }
 
@@ -276,7 +276,8 @@ NmAirStatus nm_air_compiler_create(uint32_t chip_id, NmAirCompiler **out_compile
 #ifdef NM_AIR_HAS_MESA
     ctx->dev_id.chip_id = chip_id;
     const struct fd_dev_info *info = fd_dev_info_raw(&ctx->dev_id);
-    if (!info || fd_dev_gen(&ctx->dev_id) != 7) {
+    const unsigned dev_gen = info ? fd_dev_gen(&ctx->dev_id) : 0u;
+    if (!info || (dev_gen != 6 && dev_gen != 7)) {
         std::free(ctx);
         return NM_AIR_ERR_UNSUPPORTED_CHIP;
     }
@@ -291,6 +292,9 @@ NmAirStatus nm_air_compiler_create(uint32_t chip_id, NmAirCompiler **out_compile
         // Adreno 750 (a7xx_gen3) keeps early preambles enabled by default; allow opt-out via
         // NM_AIR_DISABLE_EARLY_PREAMBLE=1 for A/B debugging.
         ctx->dev_info.props.has_early_preamble = !early_preamble_disabled();
+    } else if (chip_id == NM_AIR_CHIP_ADRENO_630) {
+        ctx->dev_info.props.has_early_preamble = false;
+        ctx->dev_info.props.has_alias_rt = false;
     } else if (chip_id == NM_AIR_CHIP_ADRENO_740 &&
                (!a740_early_preamble_enabled() || early_preamble_disabled())) {
         // On Adreno 740 (a7xx_gen2), keep standard wave-0 preambles (`has_early_preamble = false`)
