@@ -1504,7 +1504,8 @@ static const char *nm_v2_fetch_dev_err(NmV2Device *dev, char *buf, size_t bufLen
 
 // Mesa tu_shader.cc:2867-2898 / freedreno_devices.py:1078-1087 exact Adreno 740 (0x43050a01)
 // PVT_MEM sizing: 6 SP cores (num_ccu=6), 4096 fibers/SP (128 * 2 * 16).
-static inline BOOL nm_v2_compute_a740_pvtmem_layout(uint32_t rawBytes,
+static inline BOOL nm_v2_compute_a740_pvtmem_layout(uint32_t chipId,
+                                                    uint32_t rawBytes,
                                                     uint32_t *outPerItem,
                                                     uint32_t *outPerSp,
                                                     uint64_t *outTotalBo) {
@@ -1529,7 +1530,8 @@ static inline BOOL nm_v2_compute_a740_pvtmem_layout(uint32_t rawBytes,
         return NO;
     }
     const uint32_t perSp = (uint32_t)perSp64;
-    const uint64_t totalBo = 6ULL * (uint64_t)perSp; // A740 num_sp_cores = 6
+    const uint64_t numSpCores = (chipId == NM_ADRENO630_CHIP_ID) ? 2ULL : 6ULL; // A630=2, A740/A750=6
+    const uint64_t totalBo = numSpCores * (uint64_t)perSp;
     // Cap per-process PVT_MEM scratch BO to 256 MiB (8192 B/fiber * 4096 fibers * 6 SPs = 192 MiB
     // required by Cyberpunk 2077's max-spill compute shader at 6656 B/fiber on 14 GiB OPD2404).
     // Cap per-process PVT_MEM scratch BO to 256 MiB on >=10 GiB visible RAM systems (matching
@@ -16753,7 +16755,7 @@ static inline uint16_t nm_v2_heap_depth_layout_for_desc(MTLTextureDescriptor *de
         (slices > 1 && slices <= 2048 && nm_v2_depth_array_ubwc_enabled() &&
          desc.textureType == MTLTextureType2DArray &&
          (fmt == NM_FMT_DEPTH16_UNORM || fmt == NM_FMT_DEPTH32_FLOAT));
-    if (!sDisableHeapDepthUbwc && !is3D && mips == 1 && (slices == 1 || allowMultiSliceDepthUbwc) &&
+    if (!sDisableHeapDepthUbwc && (chipId != NM_ADRENO630_CHIP_ID) && !is3D && mips == 1 && (slices == 1 || allowMultiSliceDepthUbwc) &&
         sampleCount == 1 &&
         desc.width >= NM_A740_UBWC_MIN_WIDTH && desc.height >= 16 &&
         nm_v2_is_depth_ubwc_format(fmt) && (isPrivOrMem || isSharedAllowed)) {
@@ -42964,7 +42966,7 @@ static NMV2Function *nm_v2_make_empty_depth_only_fs(id<MTLDevice> device) {
     uint32_t pvtPerItem = 0u, pvtPerSp = 0u;
     if (fn->_pvtmemSizeBytes > 0u) {
         uint64_t pvtTotalBo = 0ULL;
-        if (!nm_v2_compute_a740_pvtmem_layout(fn->_pvtmemSizeBytes, &pvtPerItem, &pvtPerSp, &pvtTotalBo)) {
+        if (!nm_v2_compute_a740_pvtmem_layout(nm_v2_state_chip_id(st), fn->_pvtmemSizeBytes, &pvtPerItem, &pvtPerSp, &pvtTotalBo)) {
             if (error) *error = nm_make_error(NM_V2_ERR_UNSUPPORTED, @"compute shader pvtmem size exceeds Adreno 740 limit");
             return nil;
         }
@@ -43911,7 +43913,7 @@ static NMV2Function *nm_v2_make_empty_depth_only_fs(id<MTLDevice> device) {
     if (vsFn->_pvtmemSizeBytes > 0u) {
         uint32_t perItem = 0u, perSp = 0u;
         uint64_t totalBo = 0ULL;
-        if (!nm_v2_compute_a740_pvtmem_layout(vsFn->_pvtmemSizeBytes, &perItem, &perSp, &totalBo) ||
+        if (!nm_v2_compute_a740_pvtmem_layout(nm_v2_state_chip_id(st), vsFn->_pvtmemSizeBytes, &perItem, &perSp, &totalBo) ||
             !(vsPvtBO = [st _ensurePvtMemBOForTotalBytes:totalBo perItem:perItem perWave:vsFn->_pvtmemPerWave])) {
             nm_v2_resource_destroy(st->_dev, vsInfo.token_id, vsInfo.token_generation, vsInfo.token_kind, vsInfo.token_flags);
             nm_v2_resource_destroy(st->_dev, fsInfo.token_id, fsInfo.token_generation, fsInfo.token_kind, fsInfo.token_flags);
@@ -43926,7 +43928,7 @@ static NMV2Function *nm_v2_make_empty_depth_only_fs(id<MTLDevice> device) {
     if (fsFn->_pvtmemSizeBytes > 0u) {
         uint32_t perItem = 0u, perSp = 0u;
         uint64_t totalBo = 0ULL;
-        if (!nm_v2_compute_a740_pvtmem_layout(fsFn->_pvtmemSizeBytes, &perItem, &perSp, &totalBo) ||
+        if (!nm_v2_compute_a740_pvtmem_layout(nm_v2_state_chip_id(st), fsFn->_pvtmemSizeBytes, &perItem, &perSp, &totalBo) ||
             !(fsPvtBO = [st _ensurePvtMemBOForTotalBytes:totalBo perItem:perItem perWave:fsFn->_pvtmemPerWave])) {
             nm_v2_resource_destroy(st->_dev, vsInfo.token_id, vsInfo.token_generation, vsInfo.token_kind, vsInfo.token_flags);
             nm_v2_resource_destroy(st->_dev, fsInfo.token_id, fsInfo.token_generation, fsInfo.token_kind, fsInfo.token_flags);
