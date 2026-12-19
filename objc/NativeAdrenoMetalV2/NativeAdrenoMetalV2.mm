@@ -16,7 +16,7 @@
 #include <CommonCrypto/CommonDigest.h>
 #include <dlfcn.h>
 #include <mach/mach.h>
-#if __has_include(<IOKit/IOKitLib.h>)
+#if TARGET_OS_OSX && __has_include(<IOKit/IOKitLib.h>)
 #include <IOKit/IOKitLib.h>
 #else
 typedef mach_port_t io_object_t;

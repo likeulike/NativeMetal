@@ -62,7 +62,7 @@ def configure_and_build_mesa(mesa_src: Path, mesa_build: Path, sdk: str, triple:
     if not (mesa_build / "build.ninja").is_file():
         run([
             meson_bin, "setup", str(mesa_build), str(mesa_src), "--wrap-mode=nodownload", "--cross-file", str(cross_file),
-            "-Dgallium-drivers=", "-Dvulkan-drivers=", "-Dtools=freedreno", "-Dfreedreno-kmds=kgsl", "-Dplatforms=",
+            "-Dgallium-drivers=", "-Dvulkan-drivers=freedreno", "-Dfreedreno-kmds=kgsl", "-Dplatforms=macos", "-Dtools=",
             "-Dglx=disabled", "-Degl=disabled", "-Dgbm=disabled", "-Dopengl=false", "-Dgles1=disabled", "-Dgles2=disabled",
             "-Dllvm=disabled", "-Dshared-glapi=disabled", "-Dxmlconfig=disabled", "-Dshader-cache=disabled",
             "-Dbuild-tests=false", "-Dvideo-codecs=", "-Dvulkan-layers=", "-Dlibunwind=disabled", "-Dlmsensors=disabled",

@@ -60,7 +60,7 @@ jobs:
           path: |
             /tmp/mesa-src
             /tmp/mesa-build-ios16
-          key: mesa-ios16-arm64-${{ steps.mesa_pin.outputs.commit }}-v1
+          key: mesa-ios16-arm64-${{ steps.mesa_pin.outputs.commit }}-v2
 
       - name: Shallow-fetch pinned Mesa source
         run: |
