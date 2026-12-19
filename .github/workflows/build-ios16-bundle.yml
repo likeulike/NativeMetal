@@ -30,7 +30,7 @@ jobs:
 
       - name: Install build tools (ninja, bison, meson venv, Rust aarch64-apple-ios)
         run: |
-          brew install ninja bison
+          brew install ninja bison glslang
           echo "/opt/homebrew/opt/bison/bin" >> "$GITHUB_PATH"
           python3 -m venv "$RUNNER_TEMP/mesa-venv"
           "$RUNNER_TEMP/mesa-venv/bin/pip" install --upgrade pip
