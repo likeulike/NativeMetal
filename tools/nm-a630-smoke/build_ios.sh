@@ -22,5 +22,5 @@ xcrun --sdk iphoneos clang++ -arch arm64 -miphoneos-version-min="$IOS_MIN" -isys
   "$OUT/nm_a630_smoke.o" $OBJS \
   "$ROOT/target/aarch64-apple-ios/release/libnative_metal_v2_ffi.a" \
   -framework IOKit -framework CoreFoundation -Wl,-undefined,dynamic_lookup -o "$OUT/nm-a630-smoke"
-codesign --force --sign - --pagesize 4096 --identifier org.unixnu.nma630smoke "$OUT/nm-a630-smoke"
+codesign --force --sign - --pagesize 4096 --identifier org.unixnu.nma630smoke --entitlements "$ROOT/tools/nm-a630-smoke/entitlements.plist" "$OUT/nm-a630-smoke"
 echo "built $OUT/nm-a630-smoke (arm64-apple-ios$IOS_MIN)"
