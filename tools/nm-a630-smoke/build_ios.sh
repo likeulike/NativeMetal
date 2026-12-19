@@ -24,3 +24,13 @@ xcrun --sdk iphoneos clang++ -arch arm64 -miphoneos-version-min="$IOS_MIN" -isys
   -o "$OUT/nm-a630-smoke"
 codesign --force --sign - --pagesize 4096 --identifier org.unixnu.nma630smoke --entitlements "$ROOT/tools/nm-a630-smoke/entitlements.plist" "$OUT/nm-a630-smoke"
 echo "built $OUT/nm-a630-smoke (arm64-apple-ios$IOS_MIN)"
+
+xcrun --sdk iphoneos clang -std=c11 -O2 -arch arm64 -miphoneos-version-min="$IOS_MIN" -DNM_A630_SMOKE_BUNDLE \
+  -isysroot "$SDK" -I"$ROOT/schema/include" -I"$ROOT/objc/NativeAdrenoMetalV2" \
+  -c "$ROOT/tools/nm-a630-smoke/nm_a630_smoke.c" -o "$OUT/nm_a630_smoke_bundle.o"
+xcrun --sdk iphoneos clang++ -bundle -arch arm64 -miphoneos-version-min="$IOS_MIN" -isysroot "$SDK" \
+  "$OUT/nm_a630_smoke_bundle.o" $OBJS \
+  "$ROOT/target/aarch64-apple-ios/release/libnative_metal_v2_ffi.a" \
+  -o "$OUT/NativeAdrenoMetal-smoke"
+codesign --force --sign - --pagesize 4096 --identifier org.blu-sharky.NativeAdrenoMetal "$OUT/NativeAdrenoMetal-smoke"
+echo "built $OUT/NativeAdrenoMetal-smoke (MH_BUNDLE)"

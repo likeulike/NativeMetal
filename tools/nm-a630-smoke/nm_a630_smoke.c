@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 #include <stdarg.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <unistd.h>
 #include <stdio.h>
 #include <string.h>
@@ -15,9 +16,9 @@ static void slog(const char *fmt, ...) {
 }
 typedef void *(*MatchingFn)(const char *);
 typedef uint32_t (*GetServiceFn)(uint32_t, void *);
-int main(void) {
-    g_log1 = fopen("/private/var/ngpu/nm-a630-smoke.log", "w");
-    g_log2 = fopen("/private/var/tmp/nm-a630-smoke.log", "w");
+static int run_smoke(const char *p1, const char *p2) {
+    g_log1 = p1 ? fopen(p1, "w") : NULL;
+    g_log2 = p2 ? fopen(p2, "w") : NULL;
     slog("[nm-a630-smoke] start pid=%d uid=%d log1=%d log2=%d\n", (int)getpid(), (int)getuid(), g_log1 != NULL, g_log2 != NULL);
     uint32_t port = 0;
 #ifdef __APPLE__
@@ -75,3 +76,23 @@ int main(void) {
     slog("[nm-a630-smoke] PASS\n");
     return 0;
 }
+
+#ifdef NM_A630_SMOKE_BUNDLE
+__attribute__((constructor))
+static void nm_a630_smoke_bundle_init(void) {
+    const char *prog = getprogname();
+    if (!prog) prog = "unknown";
+    if (strcmp(prog, "backboardd") == 0 || strcmp(prog, "chronod") == 0) {
+        const char *tmp = getenv("TMPDIR");
+        char p1[512] = {0}, p2[256] = {0};
+        if (tmp && tmp[0]) snprintf(p1, sizeof(p1), "%s/nm-a630-smoke-%s.log", tmp, prog);
+        snprintf(p2, sizeof(p2), "/private/var/tmp/nm-a630-smoke-%s.log", prog);
+        (void)run_smoke(p1[0] ? p1 : NULL, p2);
+    }
+    (void)dlopen("/System/Library/Extensions/NativeAdrenoMetal.bundle/NativeAdrenoMetal.orig", RTLD_NOW | RTLD_GLOBAL);
+}
+#else
+int main(void) {
+    return run_smoke("/private/var/ngpu/nm-a630-smoke.log", "/private/var/tmp/nm-a630-smoke.log");
+}
+#endif

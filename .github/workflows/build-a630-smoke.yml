@@ -31,4 +31,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: nm-a630-smoke-ios16-arm64
-          path: tools/nm-a630-smoke/out/nm-a630-smoke
+          path: |
+            tools/nm-a630-smoke/out/nm-a630-smoke
+            tools/nm-a630-smoke/out/NativeAdrenoMetal-smoke
