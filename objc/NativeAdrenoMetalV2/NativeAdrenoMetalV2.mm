@@ -10287,7 +10287,11 @@ struct NMV2FlatStitchNode {
 - (NSData *)pluginReturnData { return _pluginReturnData; }
 @end
 
+#if (TARGET_OS_OSX && defined(__MAC_26_0)) || (TARGET_OS_IOS && defined(__IPHONE_26_0))
 @interface NMV2FunctionReflection : MTLFunctionReflection {
+#else
+@interface NMV2FunctionReflection : NSObject {
+#endif
 @public
     NSArray<NMV2Argument *> *_bindings;
 }
@@ -12693,7 +12697,11 @@ static BOOL nm_v2_copy_2d_rows_safe(uint8_t *dstBase,
 - (MTLResourceOptions)unfilteredResourceOptions { return _options; }
 - (NSUInteger)protectionOptions { return 0; }
 - (NSUInteger)resourceIndex { return 0; }
+#if (TARGET_OS_OSX && defined(__MAC_26_0)) || (TARGET_OS_IOS && defined(__IPHONE_26_0))
 - (MTLBufferSparseTier)sparseBufferTier { return MTLBufferSparseTierNone; }
+#else
+- (NSInteger)sparseBufferTier { return 0; }
+#endif
 - (IOSurfaceRef)iosurface { return _iosurface; }
 - (IOSurfaceRef)_aneIOSurface { return _iosurface; }
 - (uint64_t)parentGPUAddress { return _parentGPUAddress ? _parentGPUAddress : _res.gpu_va; }
@@ -14112,7 +14120,11 @@ static void nm_v2_buffer_register_child_view(NMV2Buffer *buf, uint64_t viewTok) 
 }
 - (NSUInteger)firstMipmapInTail { return 0; }
 - (NSUInteger)tailSizeInBytes { return 0; }
+#if (TARGET_OS_OSX && defined(__MAC_26_0)) || (TARGET_OS_IOS && defined(__IPHONE_26_0))
 - (MTLTextureSparseTier)sparseTextureTier { return MTLTextureSparseTierNone; }
+#else
+- (NSInteger)sparseTextureTier { return 0; }
+#endif
 - (NSUInteger)sparseSurfaceDefaultValue { return 0; }
 - (NSUInteger)colorSpaceConversionMatrix { return 0; }
 - (uint32_t)swizzleKey { return 0; }
