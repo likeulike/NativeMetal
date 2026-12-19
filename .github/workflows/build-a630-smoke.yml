@@ -1,0 +1,34 @@
+name: Build A630 Smoke (iOS 16.7 arm64)
+
+on:
+  push:
+    branches: [port/perseus-a630-ios16]
+  workflow_dispatch:
+
+jobs:
+  build-a630-smoke:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust aarch64-apple-ios target
+        run: |
+          rustc --version
+          rustup target add aarch64-apple-ios
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Build nm-a630-smoke for arm64-apple-ios16.7
+        env:
+          IOS_MIN: "16.7"
+          IPHONEOS_DEPLOYMENT_TARGET: "16.7"
+        run: |
+          bash tools/nm-a630-smoke/build_ios.sh
+          file tools/nm-a630-smoke/out/nm-a630-smoke
+          otool -L tools/nm-a630-smoke/out/nm-a630-smoke
+          codesign -dvv tools/nm-a630-smoke/out/nm-a630-smoke 2>&1 || true
+
+      - name: Upload nm-a630-smoke artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nm-a630-smoke-ios16-arm64
+          path: tools/nm-a630-smoke/out/nm-a630-smoke
